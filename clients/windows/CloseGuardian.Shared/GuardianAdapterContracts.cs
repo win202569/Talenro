@@ -15,9 +15,10 @@ public sealed record ControlEnvelopeV2(FrameDirection Direction, FrameKind Kind,
 public sealed class BoundSession
 {
     internal BoundSession(GuardianPolicy policy, ProcessIdentity guardian, ProcessIdentity app,
-        string guardianChallenge, string appChallenge, ulong nextSend, ulong nextReceive)
+        string guardianChallenge, string appChallenge, ulong nextSend, ulong nextReceive, long completedMs)
     { Policy=policy; Guardian=guardian; App=app; GuardianChallenge=guardianChallenge;
-      AppChallenge=appChallenge; NextSend=nextSend; NextReceive=nextReceive; }
+      AppChallenge=appChallenge; NextSend=nextSend; NextReceive=nextReceive; CompletedMs=completedMs; }
+    public long CompletedMs { get; }
     public GuardianPolicy Policy { get; }
     public ProcessIdentity Guardian { get; }
     public ProcessIdentity App { get; }

@@ -17,7 +17,7 @@ public sealed class GuardianHandshake : IDisposable
     public GuardianHandshake(PeerRole role,GuardianPolicy policy,ProcessIdentity guardian,ProcessIdentity app,
         string localChallenge,IdentityEvidence peer,ReadOnlySpan<byte> key)
     {
-        if(role is not (PeerRole.Guardian or PeerRole.Application) || !GuardianValidation.Policy(policy) ||
+        if(role is not (PeerRole.Guardian or PeerRole.Application) || !GuardianValidation.Policy(policy) || policy.T0Ticks<=0 ||
             !GuardianValidation.Identity(guardian) || !GuardianValidation.Identity(app) ||
             !GuardianValidation.Hex(localChallenge,64) || localChallenge==new string('0',64) || key.Length!=32 ||
             !GuardianIdentity.Verify(role==PeerRole.Guardian?app:guardian,peer)) throw new GuardianProtocolException();
@@ -54,7 +54,7 @@ public sealed class GuardianHandshake : IDisposable
                 step++;
                 if(step<Kinds.Length) return new(AdapterStatus.Pending,null,"");
                 var bound=new BoundSession(policy,guardian,app,guardianChallenge,appChallenge,
-                    role==PeerRole.Guardian?3UL:4UL,role==PeerRole.Guardian?4UL:3UL);
+                    role==PeerRole.Guardian?3UL:4UL,role==PeerRole.Guardian?4UL:3UL,elapsed);
                 CryptographicOperations.ZeroMemory(key);
                 return new(AdapterStatus.Success,bound,"");
             }
@@ -80,6 +80,8 @@ public sealed class GuardianControlSession : IDisposable
     private ulong nextCoordinator=1,nextGuardian=1;
     private long last=-1;
     private bool failed,launched,adopted,armed;
+    private byte[]? pendingSend;
+    private long preparedAt;
     public GuardianControlSession(PeerRole role,GuardianPolicy readyPolicy,ProcessIdentity coordinator,
         ProcessIdentity guardian,IdentityEvidence peer,ReadOnlySpan<byte> key)
     {
@@ -94,12 +96,54 @@ public sealed class GuardianControlSession : IDisposable
     public bool AppArmed { get { lock(gate) return armed; } }
     public bool ClaimLaunch() { lock(gate) { if(!LaunchAllowed) return false; launched=true; return true; } }
     public AdapterResult<ControlProgress> Receive(byte[] frame,long elapsedMs) => Advance(frame,elapsedMs,false);
+    // The adapter may send only these bytes, once. Sent records full physical completion.
+    public AdapterResult<byte[]> PrepareSend(ControlEnvelopeV2 frame,long elapsedMs)
+    {
+        lock(gate)
+        {
+            AdapterResult<byte[]> Denied(AdapterStatus status=AdapterStatus.Rejected)
+            { Reject(status); return new(status,null,"ControlRejected"); }
+            if(failed || pendingSend is not null) return Denied();
+            try
+            {
+                var bytes=ControlProtocol.Encode(frame,key);
+                var localDirection=role==PeerRole.Coordinator?FrameDirection.CoordinatorToGuardian:FrameDirection.GuardianToCoordinator;
+                if(frame.Direction!=localDirection || !GuardianValidation.SameIdentity(frame.Coordinator,coordinator) ||
+                    !GuardianValidation.SameIdentity(frame.Guardian,guardian) || frame.Policy.RunId!=readyPolicy.RunId ||
+                    frame.Policy.Digest!=readyPolicy.Digest || frame.Policy.Frequency!=readyPolicy.Frequency ||
+                    frame.Sequence!=(role==PeerRole.Coordinator?nextCoordinator:nextGuardian)) return Denied();
+                var assignment=stage==1 && frame.Kind==FrameKind.AssignTarget;
+                if(elapsedMs<0 || (!assignment && elapsedMs<last)) return Denied();
+                if(elapsedMs>=360000 || (stage<4 && !armed && elapsedMs>10000)) return Denied(AdapterStatus.TimedOut);
+                if(stage>=2 && (frame.Policy!=assignedPolicy || app is null || !GuardianValidation.SameIdentity(frame.App,app)))
+                    return Denied();
+                var allowed=frame.Kind switch {
+                    FrameKind.Ready => stage==0 && frame.Policy==readyPolicy,
+                    FrameKind.AssignTarget => stage==1 && launched,
+                    FrameKind.Ack => (stage==2 && frame.Sequence==2 && adopted) || (stage==3 && frame.Sequence==3 && armed),
+                    FrameKind.Abort => stage>=2 || (stage==1 && frame.App==ProcessIdentity.Unassigned && frame.Policy==readyPolicy),
+                    FrameKind.CloseEarly => stage>=2 && elapsedMs<300000,
+                    _ => false
+                };
+                if(!allowed) return Denied();
+                pendingSend=bytes.ToArray(); preparedAt=elapsedMs;
+                return new(AdapterStatus.Success,bytes,"");
+            }
+            catch(GuardianProtocolException) { return Denied(); }
+        }
+    }
     public AdapterResult<ControlProgress> Sent(byte[] frame,long elapsedMs) => Advance(frame,elapsedMs,true);
     private AdapterResult<ControlProgress> Advance(byte[] bytes,long elapsed,bool sent)
     {
         lock(gate)
         {
             if(failed) return Reject();
+            if(sent)
+            {
+                if(pendingSend is null || bytes is null || elapsed<preparedAt ||
+                    !bytes.AsSpan().SequenceEqual(pendingSend)) return Reject();
+                CryptographicOperations.ZeroMemory(pendingSend); pendingSend=null;
+            }
             try
             {
                 var f=ControlProtocol.Decode(bytes,key);
@@ -156,19 +200,24 @@ public sealed class GuardianControlSession : IDisposable
             adopted=true; return true;
         }
     }
-    public bool RecordAppBound(BoundSession session)
+    public bool RecordAppBound(BoundSession session,long elapsedMs)
     {
         lock(gate)
         {
             if(failed || role!=PeerRole.Guardian || stage!=3 || armed || session is null || app is null) return false;
-            if(session.Policy!=assignedPolicy || !GuardianValidation.SameIdentity(session.Guardian,guardian) ||
+            if(elapsedMs<0 || elapsedMs<last || elapsedMs>10000 || session.CompletedMs<0 ||
+                session.CompletedMs>elapsedMs || session.Policy!=assignedPolicy || !GuardianValidation.SameIdentity(session.Guardian,guardian) ||
                 !GuardianValidation.SameIdentity(session.App,app) || session.NextSend!=3 || session.NextReceive!=4)
             { Reject(); return false; }
-            armed=true; return true;
+            last=elapsedMs; armed=true; return true;
         }
     }
     private AdapterResult<ControlProgress> Reject(AdapterStatus status=AdapterStatus.Rejected)
-    { failed=true; CryptographicOperations.ZeroMemory(key); return new(status,null,"ControlRejected"); }
+    {
+        failed=true; CryptographicOperations.ZeroMemory(key);
+        if(pendingSend is not null) { CryptographicOperations.ZeroMemory(pendingSend); pendingSend=null; }
+        return new(status,null,"ControlRejected");
+    }
     public void TransportFailed() { lock(gate) Reject(); }
     public void Dispose() { lock(gate) Reject(); }
 }

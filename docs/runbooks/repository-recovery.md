@@ -1,10 +1,16 @@
 # Recover the project on a new computer
 
-LATEST2026-12-02 — BATCH A PURE CODE VERIFIED, REVIEW PENDING:
+LATEST2026-12-02 — BATCH A REVIEW AND IMPORTANT FIX PASS COMPLETE:
 Read [batch A checkpoint](../roadmap/2026-12-02-guardian-phase2-batch-a.md).
-Fresh baseline467/467; scoped76/76; full485/485. Pure control-v2 and handshake
-only; no native/App/helper build or launch. Complete review disposition before
-handoff. B/C/D still need separate approval; old artifacts/receipts unchanged.
+Baseline467/467; final scoped88/88; full497/497,0fail/skip. Independent review
+267c115a..c25c6583 found three Important issues; one RED/GREEN fix pass completed,
+no second independent review. Pure control-v2 and handshake only; no native/App/
+helper build or launch. Two deferred minors (ControlProgress redaction and scalar
+AdapterResult contract) must be handled before native integration relies on them.
+Control sends must use PrepareSend before I/O, then Sent only after full completion;
+RecordAppBound requires current elapsedMs and checks immutable CompletedMs.
+B/C/D still need separate approval; old artifacts/receipts unchanged. Fetch the
+existing development branch, not main; native/live gates remain NOT_VERIFIED.
 
 LATEST — H1/H2 DESIGN APPROVED, BATCH EXECUTION NOT YET APPROVED:
 Read [phase2 execution checklist](../superpowers/plans/2026-11-16-windows-guardian-phase2-execution-checklist.md).

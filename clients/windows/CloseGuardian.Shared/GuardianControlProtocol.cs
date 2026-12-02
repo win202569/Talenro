@@ -12,7 +12,7 @@ public static class ControlProtocol
         if(f is null || !GuardianValidation.Policy(f.Policy) || !GuardianValidation.Identity(f.Coordinator) ||
             !GuardianValidation.Identity(f.Guardian) || f.Sequence==0 || f.DeadlineMs!=300000)
             throw new GuardianProtocolException();
-        var assigned=GuardianValidation.Identity(f.App);
+        var assigned=GuardianValidation.Identity(f.App) && f.Policy.T0Ticks>0;
         var absent=f.App==ProcessIdentity.Unassigned && f.Policy.T0Ticks==0;
         var allowed=f.Direction switch
         {

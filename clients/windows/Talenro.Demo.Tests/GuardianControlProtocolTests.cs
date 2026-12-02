@@ -55,6 +55,17 @@ public class GuardianControlProtocolTests
             f with {Coordinator=f.Coordinator with {Pid=0}}];
         foreach(var value in invalid) Assert.Throws<GuardianProtocolException>(()=>ControlProtocol.Encode(value,Key));
     }
+    [Fact] public void AssignedTupleCannotRetainPrelaunchT0OrProduceAdoption()
+    {
+        var zero=Assigned with {Policy=Assigned.Policy with {T0Ticks=0}};
+        Assert.Throws<GuardianProtocolException>(()=>ControlProtocol.Encode(zero,Key));
+        var bytes=ControlProtocol.Encode(Assigned,Key);
+        bytes.AsSpan(115,8).Clear(); Sign(bytes); // Independently specified T0 field offset.
+        using var g=GuardianHandshakeTests.Control(PeerRole.Guardian);
+        Assert.Equal(AdapterStatus.Success,GuardianHandshakeTests.Send(g,Ready,1).Status);
+        var result=g.Receive(bytes,500);
+        Assert.Equal(AdapterStatus.Rejected,result.Status); Assert.Null(result.Value);
+    }
     [Fact] public void Maximum4096Allowed4097Rejected()
     {
         var f=Assigned;

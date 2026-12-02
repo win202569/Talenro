@@ -70,20 +70,26 @@ public class GuardianHandshakeTests
         GuardianControlProtocolTests.Coordinator,Full.Guardian,
         Evidence(role==PeerRole.Guardian?GuardianControlProtocolTests.Coordinator:Full.Guardian),GuardianControlProtocolTests.Key);
     internal static byte[] CW(ControlEnvelopeV2 f)=>ControlProtocol.Encode(f,GuardianControlProtocolTests.Key);
+    internal static AdapterResult<ControlProgress> Send(GuardianControlSession session,ControlEnvelopeV2 frame,long now)
+    {
+        var prepared=session.PrepareSend(frame,now);
+        Assert.Equal(AdapterStatus.Success,prepared.Status);
+        return session.Sent(prepared.Value!,now);
+    }
     internal static ControlEnvelopeV2 Ack(ulong sequence)=>GuardianControlProtocolTests.Assigned with {
         Direction=FrameDirection.GuardianToCoordinator,Kind=FrameKind.Ack,Sequence=sequence,RecipientAppHandle=0};
     [Fact] public void AssignHandleOnceAndLostBoundAckRemainArmedWithoutPrompts()
     {
         using var c=Control(PeerRole.Coordinator); using var g=Control(PeerRole.Guardian);
         Assert.False(c.ClaimLaunch());
-        g.Sent(CW(GuardianControlProtocolTests.Ready),1); c.Receive(CW(GuardianControlProtocolTests.Ready),1);
+        Send(g,GuardianControlProtocolTests.Ready,1); c.Receive(CW(GuardianControlProtocolTests.Ready),1);
         Assert.True(c.LaunchAllowed); Assert.True(c.ClaimLaunch()); Assert.False(c.ClaimLaunch());
-        c.Sent(CW(GuardianControlProtocolTests.Assigned),500);
+        Send(c,GuardianControlProtocolTests.Assigned,500);
         var assigned=g.Receive(CW(GuardianControlProtocolTests.Assigned),500);
         Assert.Equal(ControlIntent.AdoptHandle,assigned.Value!.Intent); Assert.Equal(0x100UL,assigned.Value.Handle);
         Assert.True(g.RecordAdoption(Evidence(Full.App))); Assert.False(g.RecordAdoption(Evidence(Full.App)));
-        g.Sent(CW(Ack(2)),501); c.Receive(CW(Ack(2)),501);
-        Assert.True(g.RecordAppBound(BindGuardian())); Assert.True(g.AppArmed);
+        Send(g,Ack(2),501); c.Receive(CW(Ack(2)),501);
+        Assert.True(g.RecordAppBound(BindGuardian(),1000)); Assert.True(g.AppArmed);
         g.TransportFailed(); c.TransportFailed();
         Assert.True(g.AppArmed); Assert.False(c.PromptsAllowed); Assert.False(c.ClaimLaunch());
         Assert.Equal(AdapterStatus.Rejected,g.Receive(CW(GuardianControlProtocolTests.Assigned),502).Status);
@@ -92,14 +98,14 @@ public class GuardianHandshakeTests
     {
         using var c=Control(PeerRole.Coordinator);
         c.Receive(CW(GuardianControlProtocolTests.Ready),1); c.ClaimLaunch();
-        c.Sent(CW(GuardianControlProtocolTests.Assigned),500); c.Receive(CW(Ack(2)),501);
+        Send(c,GuardianControlProtocolTests.Assigned,500); c.Receive(CW(Ack(2)),501);
         Assert.False(c.PromptsAllowed); Assert.Equal(AdapterStatus.Success,c.Receive(CW(Ack(3)),10000).Status);
         Assert.True(c.PromptsAllowed);
     }
     [Theory][InlineData(false)][InlineData(true)]
     public void AbortTerminatesBeforeOrAfterAssignmentWithoutSequenceReset(bool after)
     {
-        using var g=Control(PeerRole.Guardian); g.Sent(CW(GuardianControlProtocolTests.Ready),1);
+        using var g=Control(PeerRole.Guardian); Send(g,GuardianControlProtocolTests.Ready,1);
         if(after) g.Receive(CW(GuardianControlProtocolTests.Assigned),500);
         var abort=(after?GuardianControlProtocolTests.Assigned:GuardianControlProtocolTests.Ready) with {
             Direction=FrameDirection.CoordinatorToGuardian,Kind=FrameKind.Abort,Sequence=after?2UL:1UL,RecipientAppHandle=0};
@@ -108,15 +114,15 @@ public class GuardianHandshakeTests
     }
     [Fact] public void ControlRejectsWrongCoordinatorReplayAndAdoptionWithoutEvidence()
     {
-        using var wrong=Control(PeerRole.Guardian); wrong.Sent(CW(GuardianControlProtocolTests.Ready),1);
+        using var wrong=Control(PeerRole.Guardian); Send(wrong,GuardianControlProtocolTests.Ready,1);
         Assert.Equal(AdapterStatus.Rejected,wrong.Receive(CW(GuardianControlProtocolTests.Assigned with {
             Coordinator=GuardianControlProtocolTests.Coordinator with {CreationFileTimeUtc=1}}),500).Status);
-        using var duplicate=Control(PeerRole.Guardian); duplicate.Sent(CW(GuardianControlProtocolTests.Ready),1);
+        using var duplicate=Control(PeerRole.Guardian); Send(duplicate,GuardianControlProtocolTests.Ready,1);
         duplicate.Receive(CW(GuardianControlProtocolTests.Assigned),500);
         Assert.Equal(AdapterStatus.Rejected,duplicate.Receive(CW(GuardianControlProtocolTests.Assigned),501).Status);
-        using var noEvidence=Control(PeerRole.Guardian); noEvidence.Sent(CW(GuardianControlProtocolTests.Ready),1);
+        using var noEvidence=Control(PeerRole.Guardian); Send(noEvidence,GuardianControlProtocolTests.Ready,1);
         noEvidence.Receive(CW(GuardianControlProtocolTests.Assigned),500);
-        Assert.Equal(AdapterStatus.Rejected,noEvidence.Sent(CW(Ack(2)),501).Status);
+        Assert.Equal(AdapterStatus.Rejected,noEvidence.PrepareSend(Ack(2),501).Status);
     }
     [Fact] public void InvalidPeerEvidenceCannotCreateHandshakeAndDisposedCannotResume()
     {
@@ -124,5 +130,71 @@ public class GuardianHandshakeTests
             Full.App,Full.GuardianChallenge,Evidence(Full.App) with {NativeSucceeded=false},GuardianProtocolTests.Key));
         var a=App(); a.Dispose(); Assert.Equal(AdapterStatus.Rejected,a.Sent(Wire(Transcript[0]),1).Status);
         var c=Control(PeerRole.Coordinator); c.Dispose(); Assert.False(c.ClaimLaunch());
+    }
+    [Fact] public void ApplicationHandshakeCannotUsePrelaunchClockSentinel()
+    {
+        Assert.Throws<GuardianProtocolException>(()=>new GuardianHandshake(PeerRole.Guardian,Full.Policy with {T0Ticks=0},
+            Full.Guardian,Full.App,Full.GuardianChallenge,Evidence(Full.App),GuardianProtocolTests.Key));
+    }
+    [Theory][InlineData(10000,true)][InlineData(10001,false)][InlineData(360000,false)]
+    [InlineData(500,false)][InlineData(999,false)]
+    public void BoundHandoffRechecksCurrentTimeAndCompletionTime(long now,bool expected)
+    {
+        using var g=Control(PeerRole.Guardian); Send(g,GuardianControlProtocolTests.Ready,1);
+        g.Receive(CW(GuardianControlProtocolTests.Assigned),500);
+        Assert.True(g.RecordAdoption(Evidence(Full.App))); Send(g,Ack(2),501);
+        Assert.Equal(expected,g.RecordAppBound(BindGuardian(),now));
+        Assert.Equal(expected,g.AppArmed);
+    }
+    [Theory][InlineData(false)][InlineData(true)]
+    public void ControlAckPreparationWithholdsBytesUntilEvidenceExists(bool finalAck)
+    {
+        using var g=Control(PeerRole.Guardian);
+        Send(g,GuardianControlProtocolTests.Ready,1);
+        g.Receive(CW(GuardianControlProtocolTests.Assigned),500);
+        if(finalAck) { Assert.True(g.RecordAdoption(Evidence(Full.App))); Send(g,Ack(2),501); }
+        var prepared=g.PrepareSend(Ack(finalAck?3UL:2UL),1000);
+        Assert.Equal(AdapterStatus.Rejected,prepared.Status); Assert.Null(prepared.Value);
+        Assert.False(g.AppArmed);
+    }
+    [Fact] public void ControlCompletionRequiresOneExactPreparedSend()
+    {
+        using var unprepared=Control(PeerRole.Guardian);
+        Assert.Equal(AdapterStatus.Rejected,unprepared.Sent(CW(GuardianControlProtocolTests.Ready),1).Status);
+        using var duplicate=Control(PeerRole.Guardian);
+        Assert.Equal(AdapterStatus.Success,duplicate.PrepareSend(GuardianControlProtocolTests.Ready,1).Status);
+        Assert.Equal(AdapterStatus.Rejected,duplicate.PrepareSend(GuardianControlProtocolTests.Ready,1).Status);
+        using var changed=Control(PeerRole.Guardian);
+        var bytes=changed.PrepareSend(GuardianControlProtocolTests.Ready,1).Value!; bytes[^1]^=1;
+        Assert.Equal(AdapterStatus.Rejected,changed.Sent(bytes,1).Status);
+        using var backwards=Control(PeerRole.Guardian);
+        var ready=backwards.PrepareSend(GuardianControlProtocolTests.Ready,2).Value!;
+        Assert.Equal(AdapterStatus.Rejected,backwards.Sent(ready,1).Status);
+    }
+    [Fact] public void PreparedAckIsReleasedOnlyAfterAdoptionAndBinding()
+    {
+        using var g=Control(PeerRole.Guardian); using var c=Control(PeerRole.Coordinator);
+        Send(g,GuardianControlProtocolTests.Ready,1); c.Receive(CW(GuardianControlProtocolTests.Ready),1);
+        Assert.True(c.ClaimLaunch()); Send(c,GuardianControlProtocolTests.Assigned,500);
+        g.Receive(CW(GuardianControlProtocolTests.Assigned),500);
+        Assert.True(g.RecordAdoption(Evidence(Full.App)));
+        var adopted=g.PrepareSend(Ack(2),501).Value!;
+        Assert.Equal(AdapterStatus.Success,c.Receive(adopted,501).Status); Assert.False(c.PromptsAllowed);
+        Assert.Equal(AdapterStatus.Success,g.Sent(adopted,501).Status);
+        Assert.True(g.RecordAppBound(BindGuardian(),1000));
+        var bound=g.PrepareSend(Ack(3),1000).Value!;
+        Assert.Equal(AdapterStatus.Success,c.Receive(bound,1000).Status); Assert.True(c.PromptsAllowed);
+        Assert.Equal(AdapterStatus.Success,g.Sent(bound,1000).Status);
+        Assert.True(g.AppArmed);
+    }
+    [Fact] public void ControlPreparationRejectsLateOrWrongIdentityBeforeReturningBytes()
+    {
+        using var late=Control(PeerRole.Guardian);
+        var timedOut=late.PrepareSend(GuardianControlProtocolTests.Ready,10001);
+        Assert.Equal(AdapterStatus.TimedOut,timedOut.Status); Assert.Null(timedOut.Value);
+        using var wrong=Control(PeerRole.Guardian);
+        var rejected=wrong.PrepareSend(GuardianControlProtocolTests.Ready with {
+            Coordinator=GuardianControlProtocolTests.Coordinator with {CommandLine="different"}},1);
+        Assert.Equal(AdapterStatus.Rejected,rejected.Status); Assert.Null(rejected.Value);
     }
 }
