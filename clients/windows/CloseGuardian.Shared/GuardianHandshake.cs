@@ -66,7 +66,10 @@ public sealed class GuardianHandshake : IDisposable
     public void Dispose() { lock(gate) { failed=true; CryptographicOperations.ZeroMemory(key); } }
 }
 public enum ControlIntent { None, AdoptHandle, EarlyClose, Abort }
-public sealed record ControlProgress(ControlIntent Intent,ulong Handle);
+public sealed record ControlProgress(ControlIntent Intent,ulong Handle)
+{
+    public override string ToString() => "ControlProgress [private handle data]";
+}
 public sealed class GuardianControlSession : IDisposable
 {
     private readonly object gate=new();

@@ -1,0 +1,152 @@
+namespace Talenro.Observation.CloseGuardian;
+
+// Gateways are supplied explicitly. This layer has no P/Invoke, default factory or finalizer.
+public sealed record ProcessFacts(IdentityEvidence Identity,string UserSid,int SessionId,bool Elevated,
+    bool TokenSucceeded,bool PolicyPinsVerified,uint AccessMask,bool IsProcess,bool Inheritable);
+public sealed record PeerPolicy(string UserSid,int SessionId);
+public sealed record TransferOptions(uint DesiredAccess,bool Inherit,bool SameAccess,bool CloseSource);
+public interface IProcessResource : IDisposable
+{
+    ProcessFacts Inspect();
+    AdapterResult<AdapterValue<ulong>> DuplicateTo(IProcessResource recipient,TransferOptions options);
+}
+public sealed class ProcessLease : IDisposable
+{
+    private int users;
+    private readonly TaskCompletionSource settled=new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal ProcessLease(IProcessResource resource,ProcessIdentity identity)
+    { Resource=resource; Identity=identity; }
+    internal IProcessResource Resource { get; }
+    internal object Gate { get; }=new();
+    internal bool Closed { get; private set; }
+    public ProcessIdentity Identity { get; }
+    public Task Settled=>settled.Task;
+    internal IDisposable Hold()
+    { lock(Gate) { ObjectDisposedException.ThrowIf(Closed,this); users++; return new HoldToken(this); } }
+    private sealed class HoldToken(ProcessLease lease):IDisposable
+    { private ProcessLease? owner=lease; public void Dispose()=>Interlocked.Exchange(ref owner,null)?.Drop(); }
+    private void Drop() { lock(Gate) { users--; if(Closed && users==0)Release(); } }
+    private void Release() { try { Resource.Dispose(); settled.TrySetResult(); } catch { settled.TrySetException(new InvalidOperationException("ProcessReleaseFailed")); } }
+    public void Dispose() { lock(Gate) { if(Closed) return; Closed=true; if(users==0)Release(); } }
+    public override string ToString()=>"ProcessLease [owned resource]";
+}
+public sealed class VerifiedPeer
+{
+    internal VerifiedPeer(ProcessIdentity identity,IdentityEvidence evidence,PeerRole role)
+    { Identity=identity; Evidence=evidence; Role=role; }
+    public ProcessIdentity Identity { get; }
+    public IdentityEvidence Evidence { get; }
+    public PeerRole Role { get; }
+}
+public interface IPeerProbe
+{
+    // Query connected instance and retained native object; never reopen a pipe by name.
+    ValueTask<ProcessFacts> QueryAsync(IPipeResource connected,IProcessResource retained,CancellationToken ct);
+}
+public interface IPeerIdentity
+{
+    ValueTask<AdapterResult<VerifiedPeer>> VerifyAsync(PipeLease connected,ProcessLease retained,
+        ProcessIdentity expected,PeerRole role,long deadlineMs,CancellationToken ct);
+}
+public sealed class PeerIdentity(PeerPolicy policy,IPeerProbe? probe=null,IGuardianClock? clock=null,IDeadlineWaiter? waiter=null):IPeerIdentity
+{
+    private int queried;
+    public async ValueTask<AdapterResult<VerifiedPeer>> VerifyAsync(PipeLease connected,ProcessLease retained,
+        ProcessIdentity expected,PeerRole role,long deadlineMs,CancellationToken ct)
+    {
+        if(Interlocked.Exchange(ref queried,1)!=0 || probe is null || clock is null || waiter is null ||
+            !Enum.IsDefined(role) || !GuardianValidation.SameIdentity(retained.Identity,expected))
+            return new(AdapterStatus.Rejected,null,"PeerRejected");
+        return await BoundedPort.Run(async token=>{
+            using var pipeHold=connected.Hold(); using var processHold=retained.Hold();
+            var facts=await probe.QueryAsync(connected.Resource,retained.Resource,token).ConfigureAwait(false);
+            if(!Valid(policy,facts,expected))throw new InvalidOperationException();
+            return new VerifiedPeer(expected,facts.Identity,role);
+        },clock,waiter,deadlineMs,ct);
+    }
+    public AdapterResult<VerifiedPeer> Verify(ProcessLease retained,int connectedPid,ProcessIdentity expected,PeerRole role)
+    {
+        lock(retained.Gate)
+        {
+            if(retained.Closed || !Enum.IsDefined(role) || !GuardianValidation.SameIdentity(retained.Identity,expected))
+                return new(AdapterStatus.Rejected,null,"PeerRejected");
+            try
+            {
+                var facts=retained.Resource.Inspect();
+                if(!Valid(policy,facts,expected) || connectedPid!=expected.Pid)
+                    return new(AdapterStatus.Rejected,null,"PeerRejected");
+                return new(AdapterStatus.Success,new(expected,facts.Identity,role),"");
+            }
+            catch { return new(AdapterStatus.Failed,null,"PeerQueryFailed"); }
+        }
+    }
+    internal static bool Valid(PeerPolicy policy,ProcessFacts f,ProcessIdentity expected)=>
+        !string.IsNullOrWhiteSpace(policy.UserSid) && policy.SessionId>=0 && f is not null &&
+        f.TokenSucceeded && f.PolicyPinsVerified && f.IsProcess && !f.Inheritable && !f.Elevated &&
+        string.Equals(f.UserSid,policy.UserSid,StringComparison.Ordinal) && f.SessionId==policy.SessionId &&
+        GuardianIdentity.Verify(expected,f.Identity);
+}
+public interface IAdoptionGateway
+{
+    // Must atomically retain only this assignment's original handle. Failure never owns/closes
+    // an unverified numeric value. An OS implementation needs its own ownership proof.
+    AdapterResult<ProcessLease> AdoptOriginal(ulong value,object assignment,ProcessIdentity expected);
+}
+public sealed class HandleTransfer(PeerPolicy policy)
+{
+    private readonly object gate=new();
+    private bool attempted;
+    public const uint QuerySynchronize=0x00101000;
+    public const uint GuardianRecipient=0x00101040;
+    public AdapterResult<AdapterValue<ulong>> DuplicateOriginal(ProcessLease app,ProcessLease guardian)
+    {
+        lock(gate)
+        {
+            if(attempted) return new(AdapterStatus.Rejected,null,"TransferRejected");
+            attempted=true;
+            lock(app.Gate) lock(guardian.Gate)
+            {
+                if(app.Closed || guardian.Closed || ReferenceEquals(app,guardian))
+                    return new(AdapterStatus.Rejected,null,"TransferRejected");
+                try
+                {
+                    var a=app.Resource.Inspect(); var g=guardian.Resource.Inspect();
+                    if(!PeerIdentity.Valid(policy,a,app.Identity) || !PeerIdentity.Valid(policy,g,guardian.Identity) ||
+                        a.AccessMask!=QuerySynchronize || g.AccessMask!=GuardianRecipient)
+                        return new(AdapterStatus.Rejected,null,"TransferRejected");
+                    var result=app.Resource.DuplicateTo(guardian.Resource,new(QuerySynchronize,false,false,false));
+                    if(result.Status==AdapterStatus.Success && result.Value?.Value is >0 and <=long.MaxValue)
+                        return new(AdapterStatus.Success,result.Value,"");
+                    return new(result.Status==AdapterStatus.Success?AdapterStatus.Unknown:AdapterStatus.Failed,null,"TransferFailed");
+                }
+                catch { return new(AdapterStatus.Unknown,null,"TransferUnknown"); }
+            }
+        }
+    }
+}
+public sealed class HandleAdoption(IAdoptionGateway gateway,PeerPolicy policy,object assignment,ProcessIdentity expected)
+{
+    private int attempted;
+    public AdapterResult<ProcessLease> AdoptOnce(ulong value)
+    {
+        if(Interlocked.Exchange(ref attempted,1)!=0 || value is 0 or >long.MaxValue)
+            return new(AdapterStatus.Rejected,null,"AdoptionRejected");
+        ProcessLease? owned=null;
+        try
+        {
+            var result=gateway.AdoptOriginal(value,assignment,expected);
+            if(result.Status!=AdapterStatus.Success || result.Value is null)
+                return new(AdapterStatus.Rejected,null,"AdoptionRejected");
+            owned=result.Value;
+            lock(owned.Gate)
+            {
+                var facts=owned.Resource.Inspect();
+                if(owned.Closed || !GuardianValidation.SameIdentity(owned.Identity,expected) ||
+                    !PeerIdentity.Valid(policy,facts,expected) || facts.AccessMask!=HandleTransfer.QuerySynchronize)
+                { owned.Dispose(); return new(AdapterStatus.Rejected,null,"AdoptionRejected"); }
+                return new(AdapterStatus.Success,owned,"");
+            }
+        }
+        catch { owned?.Dispose(); return new(AdapterStatus.Failed,null,"AdoptionFailed"); }
+    }
+}

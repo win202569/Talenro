@@ -3,6 +3,11 @@ namespace Talenro.Observation.CloseGuardian;
 public enum AdapterStatus { Pending, Success, Rejected, TimedOut, Unknown, Failed }
 public sealed record AdapterResult<T>(AdapterStatus Status, T? Value, string ErrorCode) where T : class;
 public enum PeerRole { Coordinator, Guardian, Application }
+// A reference box distinguishes absent evidence from a valid scalar zero.
+public sealed record AdapterValue<T>(T Value) where T : struct
+{
+    public override string ToString() => "AdapterValue [private scalar data]";
+}
 
 // Pure authenticated data, not a native handle or permission to act on a process.
 public sealed record ControlEnvelopeV2(FrameDirection Direction, FrameKind Kind, GuardianPolicy Policy,
