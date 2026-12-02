@@ -15,7 +15,7 @@ public sealed class ProcessLease : IDisposable
     private int users;
     private readonly TaskCompletionSource settled=new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal ProcessLease(IProcessResource resource,ProcessIdentity identity)
-    { Resource=resource; Identity=identity; }
+    { Resource=resource??throw new ArgumentNullException(nameof(resource)); Identity=identity; }
     internal IProcessResource Resource { get; }
     internal object Gate { get; }=new();
     internal bool Closed { get; private set; }
@@ -64,27 +64,17 @@ public sealed class PeerIdentity(PeerPolicy policy,IPeerProbe? probe=null,IGuard
             return new VerifiedPeer(expected,facts.Identity,role);
         },clock,waiter,deadlineMs,ct);
     }
-    public AdapterResult<VerifiedPeer> Verify(ProcessLease retained,int connectedPid,ProcessIdentity expected,PeerRole role)
-    {
-        lock(retained.Gate)
-        {
-            if(retained.Closed || !Enum.IsDefined(role) || !GuardianValidation.SameIdentity(retained.Identity,expected))
-                return new(AdapterStatus.Rejected,null,"PeerRejected");
-            try
-            {
-                var facts=retained.Resource.Inspect();
-                if(!Valid(policy,facts,expected) || connectedPid!=expected.Pid)
-                    return new(AdapterStatus.Rejected,null,"PeerRejected");
-                return new(AdapterStatus.Success,new(expected,facts.Identity,role),"");
-            }
-            catch { return new(AdapterStatus.Failed,null,"PeerQueryFailed"); }
-        }
-    }
-    internal static bool Valid(PeerPolicy policy,ProcessFacts f,ProcessIdentity expected)=>
+    internal static bool RetainedIdentity(ProcessIdentity expected,IdentityEvidence? e)=>
+        GuardianValidation.Identity(expected) && e is not null && e.NativeSucceeded && e.CimSucceeded &&
+        e.RetainedPid==expected.Pid && e.RetainedCreation==expected.CreationFileTimeUtc && e.CimPid==expected.Pid &&
+        e.CimCreationUtcTicks==(expected.CreationFileTimeUtc+504911232000000000L)/10*10 &&
+        string.Equals(expected.Path,e.CimPath,StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(expected.CommandLine,e.CimCommandLine,StringComparison.Ordinal);
+    internal static bool Valid(PeerPolicy policy,ProcessFacts f,ProcessIdentity expected,bool connected=true)=>
         !string.IsNullOrWhiteSpace(policy.UserSid) && policy.SessionId>=0 && f is not null &&
         f.TokenSucceeded && f.PolicyPinsVerified && f.IsProcess && !f.Inheritable && !f.Elevated &&
         string.Equals(f.UserSid,policy.UserSid,StringComparison.Ordinal) && f.SessionId==policy.SessionId &&
-        GuardianIdentity.Verify(expected,f.Identity);
+        (connected?GuardianIdentity.Verify(expected,f.Identity):RetainedIdentity(expected,f.Identity) && f.Identity.Alive);
 }
 public interface IAdoptionGateway
 {
@@ -92,7 +82,9 @@ public interface IAdoptionGateway
     // an unverified numeric value. An OS implementation needs its own ownership proof.
     AdapterResult<ProcessLease> AdoptOriginal(ulong value,object assignment,ProcessIdentity expected);
 }
-public sealed class HandleTransfer(PeerPolicy policy)
+public interface IHandleTransfer
+{ AdapterResult<AdapterValue<ulong>> DuplicateOriginal(ProcessLease app,ProcessLease guardian); }
+public sealed class HandleTransfer(PeerPolicy policy,ProcessIdentity expectedApp,ProcessIdentity expectedGuardian):IHandleTransfer
 {
     private readonly object gate=new();
     private bool attempted;
@@ -106,18 +98,20 @@ public sealed class HandleTransfer(PeerPolicy policy)
             attempted=true;
             lock(app.Gate) lock(guardian.Gate)
             {
-                if(app.Closed || guardian.Closed || ReferenceEquals(app,guardian))
+                if(app.Closed || guardian.Closed || ReferenceEquals(app,guardian) ||
+                    !GuardianValidation.Identity(expectedApp) || !GuardianValidation.Identity(expectedGuardian) ||
+                    !GuardianValidation.SameIdentity(app.Identity,expectedApp) || !GuardianValidation.SameIdentity(guardian.Identity,expectedGuardian))
                     return new(AdapterStatus.Rejected,null,"TransferRejected");
                 try
                 {
                     var a=app.Resource.Inspect(); var g=guardian.Resource.Inspect();
-                    if(!PeerIdentity.Valid(policy,a,app.Identity) || !PeerIdentity.Valid(policy,g,guardian.Identity) ||
+                    if(!PeerIdentity.Valid(policy,a,expectedApp,false) || !PeerIdentity.Valid(policy,g,expectedGuardian,false) ||
                         a.AccessMask!=QuerySynchronize || g.AccessMask!=GuardianRecipient)
                         return new(AdapterStatus.Rejected,null,"TransferRejected");
                     var result=app.Resource.DuplicateTo(guardian.Resource,new(QuerySynchronize,false,false,false));
                     if(result.Status==AdapterStatus.Success && result.Value?.Value is >0 and <=long.MaxValue)
                         return new(AdapterStatus.Success,result.Value,"");
-                    return new(result.Status==AdapterStatus.Success?AdapterStatus.Unknown:AdapterStatus.Failed,null,"TransferFailed");
+                    return new(result.Status is AdapterStatus.Success or AdapterStatus.Unknown?AdapterStatus.Unknown:AdapterStatus.Failed,null,"TransferFailed");
                 }
                 catch { return new(AdapterStatus.Unknown,null,"TransferUnknown"); }
             }
@@ -142,7 +136,7 @@ public sealed class HandleAdoption(IAdoptionGateway gateway,PeerPolicy policy,ob
             {
                 var facts=owned.Resource.Inspect();
                 if(owned.Closed || !GuardianValidation.SameIdentity(owned.Identity,expected) ||
-                    !PeerIdentity.Valid(policy,facts,expected) || facts.AccessMask!=HandleTransfer.QuerySynchronize)
+                    !PeerIdentity.Valid(policy,facts,expected,false) || facts.AccessMask!=HandleTransfer.QuerySynchronize)
                 { owned.Dispose(); return new(AdapterStatus.Rejected,null,"AdoptionRejected"); }
                 return new(AdapterStatus.Success,owned,"");
             }

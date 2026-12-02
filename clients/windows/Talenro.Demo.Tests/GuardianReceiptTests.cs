@@ -15,7 +15,7 @@ public class GuardianReceiptTests
     private static ReceiptRow Context=>new(Policy.RunId,Policy.Digest,PeerRole.Guardian,1,"CONTEXT",500,"COMPLETED",
         new(GuardianPeerIdentityTests.App,GuardianHandshakeTests.Evidence(GuardianPeerIdentityTests.App),Policy.T0Ticks,Policy.Frequency,
             null,null,null,Manifest,null,false));
-    private static GuardianReceipts Sink(Writer w,GuardianTransportTests.Time t)=>new(Policy,GuardianPeerIdentityTests.App,PeerRole.Guardian,Manifest,w,t,t);
+    private static GuardianReceipts Sink(Writer w,GuardianTransportTests.Time t)=>new(Policy,GuardianPeerIdentityTests.App,w.Owner.Producer,Manifest,w,t,t);
     [Fact] public async Task AppendAcknowledgesOnlyValidatedFlushedRows()
     {
         var w=new Writer(); var t=new GuardianTransportTests.Time(); var sink=Sink(w,t);
@@ -44,5 +44,25 @@ public class GuardianReceiptTests
         t.Advance(360000); await pending; Assert.Equal(0,sends);
         w.Pending.SetResult(); Assert.Null((await sink.AppendAsync(Context,300000,default)).Value);
         Assert.Equal(0,sends); Assert.Equal(1,w.Appends);
+    }
+    [Theory][InlineData(false)][InlineData(true)]
+    public async Task WrongProducerCannotReportExitOrUiInvocation(bool invoked)
+    {
+        var w=new Writer(); var sink=Sink(w,new()); await sink.AppendAsync(Context,300000,default);
+        var row=Context with {Sequence=2,Event=invoked?"INVOKED":"EXIT",Evidence=invoked?
+            new(GuardianPeerIdentityTests.App,null,null,null,CloseReason.Deadline,null,null,null,1,false):
+            new(GuardianPeerIdentityTests.App,GuardianHandshakeTests.Evidence(GuardianPeerIdentityTests.App),null,null,null,0,true,null,null,false)};
+        Assert.Null((await sink.AppendAsync(row,300000,default)).Value); Assert.Equal(1,w.Appends);
+    }
+    [Theory][InlineData(false,"COMPLETED",true)][InlineData(true,"COMPLETED",false)]
+    [InlineData(true,"UNKNOWN",true)][InlineData(false,"FAILED",true)]
+    public async Task CoordinatorExitDistinguishesDeadEvidenceFromUnknown(bool alive,string outcome,bool accepted)
+    {
+        var w=new Writer(); w.Owner=w.Owner with {Producer=PeerRole.Coordinator}; var sink=Sink(w,new());
+        await sink.AppendAsync(Context with {Producer=PeerRole.Coordinator},300000,default);
+        var row=Context with {Producer=PeerRole.Coordinator,Sequence=2,Event="EXIT",Outcome=outcome,
+            Evidence=new(GuardianPeerIdentityTests.App,GuardianHandshakeTests.Evidence(GuardianPeerIdentityTests.App) with {Alive=alive},
+                null,null,null,outcome=="COMPLETED"?0:null,outcome=="COMPLETED"?true:null,null,null,false)};
+        Assert.Equal(accepted,(await sink.AppendAsync(row,300000,default)).Status==AdapterStatus.Success);
     }
 }

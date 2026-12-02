@@ -16,7 +16,7 @@ public sealed class PipeLease:IDisposable
     private readonly TaskCompletionSource settled=new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int users;
     private bool closed;
-    internal PipeLease(IPipeResource resource) { Resource=resource; }
+    internal PipeLease(IPipeResource resource) { Resource=resource??throw new ArgumentNullException(nameof(resource)); }
     internal IPipeResource Resource { get; }
     public Task Settled=>settled.Task;
     internal IDisposable Hold()
@@ -24,7 +24,7 @@ public sealed class PipeLease:IDisposable
     private sealed class HoldToken(PipeLease lease):IDisposable
     { private PipeLease? owner=lease; public void Dispose()=>Interlocked.Exchange(ref owner,null)?.Drop(); }
     private void Drop() { lock(gate) { users--; if(closed && users==0) Release(); } }
-    private void Release() { try { Resource.Dispose(); settled.TrySetResult(); } catch(Exception e) { settled.TrySetException(new InvalidOperationException("PipeReleaseFailed",e)); } }
+    private void Release() { try { Resource.Dispose(); settled.TrySetResult(); } catch { settled.TrySetException(new InvalidOperationException("PipeReleaseFailed")); } }
     public void Dispose() { lock(gate) { if(closed)return; closed=true; if(users==0)Release(); } }
 }
 // Deadline waiting is injected; no background timer/native gateway is constructed here.
@@ -40,13 +40,17 @@ internal static class BoundedPort
         IGuardianClock clock,IDeadlineWaiter waiter,long deadline,CancellationToken ct,Action<T>? discard=null) where T:class
     {
         if(ct.IsCancellationRequested || Now(clock,deadline) is null) return new(AdapterStatus.TimedOut,null,"PortDeadline");
-        var operationCancel=new CancellationTokenSource(); var waitCancel=new CancellationTokenSource();
+        var operationCancel=CancellationTokenSource.CreateLinkedTokenSource(ct); var waitCancel=new CancellationTokenSource();
         Task<T>? operation=null;
         try
         {
             var cancelled=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using var registration=ct.Register(()=>cancelled.TrySetResult());
             var timeout=waiter.WaitUntilAsync(deadline,waitCancel.Token);
+            // No submission after a cancellation/deadline observed while arming the waiter.
+            if(ct.IsCancellationRequested || timeout.IsCompleted || Now(clock,deadline) is null)
+                return new(AdapterStatus.TimedOut,null,"PortStartBlocked");
+            operationCancel.Token.ThrowIfCancellationRequested();
             operation=action(operationCancel.Token);
             var winner=await Task.WhenAny(operation,timeout,cancelled.Task).ConfigureAwait(false);
             if(winner==operation && !ct.IsCancellationRequested && Now(clock,deadline) is not null)
@@ -84,7 +88,20 @@ public interface IFrameTransport
 public sealed class LocalPipe(IPipeAcceptor acceptor,PipeConfiguration config,PeerPolicy policy,
     IGuardianClock clock,IDeadlineWaiter waiter):ILocalPipe,IFrameTransport
 {
+    private readonly object sessionGate=new();
     private int acceptClaim,reading,sending,failed;
+    private bool Begin(ref int slot)
+    { lock(sessionGate) { if(failed!=0 || slot!=0) { failed=1; return false; } slot=1; return true; } }
+    private AdapterResult<T> Publish<T>(ref int slot,AdapterResult<T> result) where T:class
+    {
+        lock(sessionGate)
+        {
+            slot=0;
+            if(result.Status!=AdapterStatus.Success)failed=1;
+            return failed!=0 && result.Status==AdapterStatus.Success?new(AdapterStatus.Unknown,null,"PipeSessionFailed"):result;
+        }
+    }
+    private void Fail() { lock(sessionGate)failed=1; }
     public async ValueTask<AdapterResult<PipeLease>> AcceptOnceAsync(long deadlineMs,CancellationToken ct)
     {
         if(Interlocked.Exchange(ref acceptClaim,1)!=0 || !config.Duplex || !config.Overlapped || !config.FirstInstance ||
@@ -96,8 +113,7 @@ public sealed class LocalPipe(IPipeAcceptor acceptor,PipeConfiguration config,Pe
     }
     public async ValueTask<AdapterResult<byte[]>> ReadOneAsync(PipeLease pipe,long deadlineMs,CancellationToken ct)
     {
-        if(Volatile.Read(ref failed)!=0 || Interlocked.Exchange(ref reading,1)!=0)
-        { Interlocked.Exchange(ref failed,1); return new(AdapterStatus.Rejected,null,"PipeReadRejected"); }
+        if(!Begin(ref reading))return new(AdapterStatus.Rejected,null,"PipeReadRejected");
         var result=await BoundedPort.Run(async token=>{
             using var hold=pipe.Hold();
             var prefix=new byte[4]; await Fill(prefix,token);
@@ -115,17 +131,18 @@ public sealed class LocalPipe(IPipeAcceptor acceptor,PipeConfiguration config,Pe
                 }
             }
         },clock,waiter,deadlineMs,ct);
-        if(result.Status!=AdapterStatus.Success)Interlocked.Exchange(ref failed,1);
-        Interlocked.Exchange(ref reading,0); return result;
+        return Publish(ref reading,result);
     }
     public async ValueTask<AdapterResult<SendReceipt>> SendOnceAsync(PipeLease pipe,ReadOnlyMemory<byte> frame,long deadlineMs,CancellationToken ct)
     {
-        if(Volatile.Read(ref failed)!=0 || Interlocked.Exchange(ref sending,1)!=0)
-        { Interlocked.Exchange(ref failed,1); return new(AdapterStatus.Rejected,null,"PipeSendRejected"); }
+        if(!Begin(ref sending))return new(AdapterStatus.Rejected,null,"PipeSendRejected");
+        deadlineMs=Math.Min(deadlineMs,300000);
+        if(frame.Length is <5 or >4096)
+        { Fail(); return new(AdapterStatus.Rejected,null,"FrameLengthRejected"); }
         // Own an immutable buffer until actual completion, even after the public waiter returns.
         var bytes=frame.ToArray();
         if(bytes.Length is <5 or >4096 || BinaryPrimitives.ReadUInt32LittleEndian(bytes)!=(uint)(bytes.Length-4))
-        { Interlocked.Exchange(ref failed,1); return new(AdapterStatus.Rejected,null,"FrameLengthRejected"); }
+        { Fail(); return new(AdapterStatus.Rejected,null,"FrameLengthRejected"); }
         var result=await BoundedPort.Run(async token=>{
             using var hold=pipe.Hold();
             var start=BoundedPort.Now(clock,deadlineMs)??throw new TimeoutException();
@@ -134,8 +151,7 @@ public sealed class LocalPipe(IPipeAcceptor acceptor,PipeConfiguration config,Pe
             var end=BoundedPort.Now(clock,deadlineMs)??throw new TimeoutException();
             if(count!=bytes.Length)throw new InvalidOperationException();
             return new SendReceipt(start,end,count,true);
-        },clock,waiter,Math.Min(deadlineMs,300000),ct);
-        if(result.Status!=AdapterStatus.Success)Interlocked.Exchange(ref failed,1);
-        Interlocked.Exchange(ref sending,0); return result;
+        },clock,waiter,deadlineMs,ct);
+        return Publish(ref sending,result);
     }
 }

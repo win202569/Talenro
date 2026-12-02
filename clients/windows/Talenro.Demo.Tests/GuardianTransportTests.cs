@@ -7,10 +7,13 @@ public class GuardianTransportTests
     internal sealed class Time:IGuardianClock,IDeadlineWaiter
     {
         public long Now=500;
+        public Action? OnWait;
+        public Action? OnRead;
+        public Queue<long>? Samples;
         private readonly List<(long,TaskCompletionSource)> waits=[];
-        public AdapterResult<AdapterValue<long>> ElapsedMs()=>new(AdapterStatus.Success,new(Now),"");
+        public AdapterResult<AdapterValue<long>> ElapsedMs() { OnRead?.Invoke(); return new(AdapterStatus.Success,new(Samples is {Count: >0}?Samples.Dequeue():Now),""); }
         public Task WaitUntilAsync(long deadline,CancellationToken ct)
-        { var t=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); waits.Add((deadline,t));
+        { OnWait?.Invoke(); var t=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); waits.Add((deadline,t));
           ct.Register(()=>t.TrySetCanceled()); if(Now>=deadline)t.TrySetResult(); return t.Task; }
         public void Advance(long now) { Now=now; foreach(var (d,t) in waits.ToArray()) if(now>=d)t.TrySetResult(); }
     }
@@ -19,15 +22,17 @@ public class GuardianTransportTests
         public byte[] Input=Frame(20); public int Position,Disposals,Accepts,Writes,Reads;
         public int Chunk=2; public Time? Clock; public long Completion=299999;
         public TaskCompletionSource<int>? PendingWrite;
+        public bool NullAccept;
+        public bool ThrowOnDispose;
         public ReadOnlyMemory<byte> PendingBuffer;
         public ValueTask<IPipeResource> AcceptAsync(PipeConfiguration config,CancellationToken ct)
-        { Accepts++; return ValueTask.FromResult<IPipeResource>(this); }
+        { Accepts++; return ValueTask.FromResult<IPipeResource>(NullAccept?null!:this); }
         public ValueTask<int> ReadAsync(Memory<byte> dst,CancellationToken ct)
         { Reads++; int n=Math.Min(Math.Min(Chunk,dst.Length),Input.Length-Position); Input.AsMemory(Position,n).CopyTo(dst);Position+=n;return ValueTask.FromResult(n); }
         public ValueTask<int> WriteAsync(ReadOnlyMemory<byte> src,CancellationToken ct)
         { Writes++; PendingBuffer=src; if(PendingWrite is not null)return new(PendingWrite.Task);
           if(Clock is not null)Clock.Now=Completion; return ValueTask.FromResult(src.Length); }
-        public void Dispose()=>Disposals++;
+        public void Dispose() { Disposals++; if(ThrowOnDispose)throw new InvalidOperationException("private-gateway-payload"); }
     }
     internal static byte[] Frame(int length) { var b=new byte[length]; BinaryPrimitives.WriteUInt32LittleEndian(b,(uint)(length-4));return b; }
     internal static PipeConfiguration Config=>new("S-1-5-21-test",true,true,true,1,true,true);
@@ -74,5 +79,55 @@ public class GuardianTransportTests
         p.PendingWrite.SetResult(20);
         // Wait for resource settlement, not a wall-clock sleep or a new send.
         await lease.Settled; Assert.Equal(1,p.Disposals);
+    }
+    [Theory][InlineData(false)][InlineData(true)]
+    public async Task CancellationOrDeadlineDuringWaitRegistrationSubmitsNothing(bool deadline)
+    {
+        using var cancel=new CancellationTokenSource(); var time=new Time();
+        time.OnWait=()=>{if(deadline)time.Now=300000;else cancel.Cancel();};
+        var p=new Pipe(); using var lease=new PipeLease(p);
+        Assert.Null((await Port(p,time).SendOnceAsync(lease,Frame(20),300000,cancel.Token)).Value);
+        Assert.Equal(0,p.Writes);
+    }
+    [Fact] public async Task EffectiveDeadlineAlsoGatesPhysicalWrite()
+    {
+        var time=new Time{Now=300000,Samples=new([299999])}; var p=new Pipe(); using var lease=new PipeLease(p);
+        Assert.Null((await Port(p,time).SendOnceAsync(lease,Frame(20),360000,default)).Value);
+        Assert.Equal(0,p.Writes);
+    }
+    [Fact] public async Task TerminalFailureRevokesPendingSendReceipt()
+    {
+        var p=new Pipe{PendingWrite=new(TaskCreationOptions.RunContinuationsAsynchronously)}; using var lease=new PipeLease(p);
+        var port=Port(p,new Time()); var first=port.SendOnceAsync(lease,Frame(20),300000,default).AsTask();
+        Assert.Null((await port.SendOnceAsync(lease,Frame(20),300000,default)).Value);
+        p.PendingWrite.SetResult(20); Assert.Null((await first).Value); Assert.Equal(1,p.Writes);
+    }
+    [Fact] public async Task OversizedFrameIsRejectedBeforeCopyingItsPayload()
+    {
+        var p=new Pipe(); using var lease=new PipeLease(p); var port=Port(p,new Time()); var huge=Frame(1_000_000);
+        var start=GC.GetAllocatedBytesForCurrentThread();
+        var result=port.SendOnceAsync(lease,huge,300000,default);
+        var allocated=GC.GetAllocatedBytesForCurrentThread()-start;
+        Assert.True(allocated<65536,$"Unexpected payload allocation: {allocated}");
+        Assert.Null((await result).Value); Assert.Equal(0,p.Writes);
+    }
+    [Fact] public async Task NullAcceptConsumesAttemptWithoutProducingLease()
+    {
+        var p=new Pipe{NullAccept=true}; var port=Port(p,new Time());
+        Assert.Null((await port.AcceptOnceAsync(10000,default)).Value);
+        Assert.Null((await port.AcceptOnceAsync(10000,default)).Value); Assert.Equal(1,p.Accepts);
+    }
+    [Fact] public async Task ReleaseFailureNeverExposesGatewayExceptionPayload()
+    {
+        var lease=new PipeLease(new Pipe{ThrowOnDispose=true}); lease.Dispose();
+        var error=await Assert.ThrowsAsync<InvalidOperationException>(()=>lease.Settled);
+        Assert.DoesNotContain("private-gateway-payload",error.ToString()); Assert.Null(error.InnerException);
+    }
+    [Fact] public async Task CancellationInsideLastClockReadPreventsAcceptSubmission()
+    {
+        using var cancel=new CancellationTokenSource(); var time=new Time(); int reads=0;
+        time.OnRead=()=>{if(++reads==2)cancel.Cancel();}; var p=new Pipe();
+        Assert.Null((await Port(p,time).AcceptOnceAsync(10000,cancel.Token)).Value);
+        Assert.Equal(0,p.Accepts);
     }
 }

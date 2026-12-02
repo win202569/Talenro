@@ -1,5 +1,19 @@
 # Recover the project on a new computer
 
+LATEST2026-12-02 — BATCH B SOURCE/MOCK AND REVIEW FIX PASS COMPLETE:
+Read [batch B record](../roadmap/2026-12-02-guardian-phase2-batch-b.md).
+Base4e12de6e; reviewed source checkpoint4ba838fa. Baseline497; final scoped139,
+full548 all pass,0fail/skip. Eight Important plus two regraded findings fixed with
+RED/GREEN regressions in one pass; no second independent review.
+Injected adapters only; native compatibility/ownership/pipe/flush remain unverified.
+Four deferred coverage items are listed in the batch record; resolve/track them
+before native integration. No App/helper build,
+guardian/App launch, native operations, or new artifact pins. C/D need approval.
+Use only VerifyAsync for issuing VerifiedPeer; bind HandleTransfer to independently
+expected App/guardian identities. Scalar ports return AdapterValue<T> reference boxes.
+EXIT schema is Coordinator-only and distinguishes completed/dead versus unknown;
+schema validation is not actual original-handle exit acquisition.
+
 LATEST2026-12-02 — BATCH A REVIEW AND IMPORTANT FIX PASS COMPLETE:
 Read [batch A checkpoint](../roadmap/2026-12-02-guardian-phase2-batch-a.md).
 Baseline467/467; final scoped88/88; full497/497,0fail/skip. Independent review

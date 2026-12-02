@@ -15,21 +15,25 @@ public class GuardianPeerIdentityTests
         public int Disposals,Transfers;
         public TransferOptions? Options;
         public bool TransferFails;
+        public bool TransferUnknown;
         public ProcessFacts Inspect()=>Facts;
         public AdapterResult<AdapterValue<ulong>> DuplicateTo(IProcessResource recipient,TransferOptions options)
-        { Transfers++; Options=options; return TransferFails?new(AdapterStatus.Failed,null,"Failed"):new(AdapterStatus.Success,new(42),""); }
+        { Transfers++; Options=options; return TransferUnknown?new(AdapterStatus.Unknown,null,"Unknown"):TransferFails?new(AdapterStatus.Failed,null,"Failed"):new(AdapterStatus.Success,new(42),""); }
         public void Dispose()=>Disposals++;
     }
-    [Fact] public void ExactIdentityAcceptsAndTrimmedCommandRejects()
+    [Fact] public async Task ExactIdentityAcceptsAndTrimmedCommandRejects()
     {
         using var lease=new ProcessLease(new Resource(Facts(App)),App);
-        var verifier=new PeerIdentity(Policy);
-        Assert.Equal(AdapterStatus.Success,verifier.Verify(lease,App.Pid,App,PeerRole.Application).Status);
-        Assert.Equal(AdapterStatus.Rejected,verifier.Verify(lease,App.Pid,App with {CommandLine=App.CommandLine.TrimEnd()},PeerRole.Application).Status);
+        var p=new GuardianTransportTests.Pipe(); using var pipe=new PipeLease(p); var time=new GuardianTransportTests.Time();
+        var probe=new Probe{ExpectedPipe=p,ExpectedResource=lease.Resource};
+        var verifier=new PeerIdentity(Policy,probe,time,time);
+        Assert.Equal(AdapterStatus.Success,(await verifier.VerifyAsync(pipe,lease,App,PeerRole.Application,10000,default)).Status);
+        Assert.Null((await new PeerIdentity(Policy,probe,time,time).VerifyAsync(pipe,lease,App with {CommandLine=App.CommandLine.TrimEnd()},PeerRole.Application,10000,default)).Value);
+        Assert.Equal(1,probe.Calls);
     }
     [Theory][InlineData("connected")][InlineData("creation")][InlineData("cim")][InlineData("elevated")]
     [InlineData("user")][InlineData("session")][InlineData("token")][InlineData("pins")][InlineData("dead")]
-    public void WrongPeerEvidenceRejects(string change)
+    public async Task WrongPeerEvidenceRejects(string change)
     {
         var f=Facts(App);
         f=change switch {
@@ -38,14 +42,18 @@ public class GuardianPeerIdentityTests
             "elevated"=>f with {Elevated=true}, "user"=>f with {UserSid="other"},
             "session"=>f with {SessionId=2}, "token"=>f with {TokenSucceeded=false},
             "pins"=>f with {PolicyPinsVerified=false}, "dead"=>f with {Identity=f.Identity with {Alive=false}}, _=>f};
-        using var lease=new ProcessLease(new Resource(f),App);
-        Assert.Null(new PeerIdentity(Policy).Verify(lease,change=="connected"?999:App.Pid,App,PeerRole.Application).Value);
+        if(change=="connected")f=f with {Identity=f.Identity with {ConnectedPeerPid=999}};
+        using var lease=new ProcessLease(new Resource(f),App); var p=new GuardianTransportTests.Pipe(); using var pipe=new PipeLease(p);
+        var probe=new Probe{Snapshot=f,ExpectedPipe=p,ExpectedResource=lease.Resource}; var time=new GuardianTransportTests.Time();
+        var verifier=new PeerIdentity(Policy,probe,time,time);
+        Assert.Null((await verifier.VerifyAsync(pipe,lease,App,PeerRole.Application,10000,default)).Value);
+        Assert.Null((await verifier.VerifyAsync(pipe,lease,App,PeerRole.Application,10000,default)).Value); Assert.Equal(1,probe.Calls);
     }
     [Fact] public void TransferUsesNarrowRightsAndNeverClosesRemoteValue()
     {
         var a=new Resource(Facts(App)); var g=new Resource(Facts(Guardian,HandleTransfer.GuardianRecipient));
         using var al=new ProcessLease(a,App); using var gl=new ProcessLease(g,Guardian);
-        var result=new HandleTransfer(Policy).DuplicateOriginal(al,gl);
+        var result=new HandleTransfer(Policy,App,Guardian).DuplicateOriginal(al,gl);
         Assert.Equal(42UL,result.Value!.Value); Assert.Equal(1,a.Transfers);
         Assert.Equal(new TransferOptions(0x00101000,false,false,false),a.Options);
         Assert.Equal(0,a.Disposals); Assert.Equal(0,g.Disposals);
@@ -54,10 +62,10 @@ public class GuardianPeerIdentityTests
     {
         var a=new Resource(Facts(App)){TransferFails=true}; var g=new Resource(Facts(Guardian,HandleTransfer.GuardianRecipient));
         using var al=new ProcessLease(a,App); using var gl=new ProcessLease(g,Guardian);
-        Assert.Equal(AdapterStatus.Failed,new HandleTransfer(Policy).DuplicateOriginal(al,gl).Status);
+        Assert.Equal(AdapterStatus.Failed,new HandleTransfer(Policy,App,Guardian).DuplicateOriginal(al,gl).Status);
         Assert.Equal(0,a.Disposals);
         g.Facts=g.Facts with {Identity=g.Facts.Identity with {RetainedCreation=Guardian.CreationFileTimeUtc+1}};
-        Assert.Null(new HandleTransfer(Policy).DuplicateOriginal(al,gl).Value); Assert.Equal(1,a.Transfers);
+        Assert.Null(new HandleTransfer(Policy,App,Guardian).DuplicateOriginal(al,gl).Value); Assert.Equal(1,a.Transfers);
     }
     internal sealed class Adoption(ProcessLease lease):IAdoptionGateway
     {
@@ -65,11 +73,39 @@ public class GuardianPeerIdentityTests
         public AdapterResult<ProcessLease> AdoptOriginal(ulong value,object assignment,ProcessIdentity expected)
         { Calls++; return Reused?new(AdapterStatus.Rejected,null,"Reused"):new(AdapterStatus.Success,lease,""); }
     }
+    [Fact] public void TransferCannotSubstituteAnotherLegitimateGuardian()
+    {
+        var substitute=Guardian with {Pid=Guardian.Pid+1,CreationFileTimeUtc=Guardian.CreationFileTimeUtc+10};
+        var a=new Resource(Facts(App)); using var app=new ProcessLease(a,App);
+        using var other=new ProcessLease(new Resource(Facts(substitute,HandleTransfer.GuardianRecipient)),substitute);
+        var transfer=new HandleTransfer(Policy,App,Guardian);
+        Assert.Null(transfer.DuplicateOriginal(app,other).Value); Assert.Equal(0,a.Transfers);
+    }
+    [Fact] public void TransferDoesNotInventConnectedPidAndPreservesUnknown()
+    {
+        var f=Facts(App); var a=new Resource(f with {Identity=f.Identity with {ConnectedPeerPid=0}}){TransferUnknown=true};
+        using var app=new ProcessLease(a,App); using var guardian=new ProcessLease(new Resource(Facts(Guardian,HandleTransfer.GuardianRecipient)),Guardian);
+        var transfer=new HandleTransfer(Policy,App,Guardian);
+        Assert.Equal(AdapterStatus.Unknown,transfer.DuplicateOriginal(app,guardian).Status); Assert.Equal(1,a.Transfers);
+        Assert.Null(transfer.DuplicateOriginal(app,guardian).Value); Assert.Equal(1,a.Transfers);
+    }
+    [Fact] public void NoPublicSynchronousIssuerCanBypassConnectedVerification()
+    {
+        Assert.DoesNotContain(typeof(PeerIdentity).GetMethods(),m=>m.Name=="Verify" && m.ReturnType==typeof(AdapterResult<VerifiedPeer>));
+    }
     private sealed class Probe:IPeerProbe
     {
+        public ProcessFacts? Snapshot;
+        public IPipeResource? ExpectedPipe;
+        public IProcessResource? ExpectedResource;
+        public int Calls;
         public TaskCompletionSource<ProcessFacts>? Pending;
         public ValueTask<ProcessFacts> QueryAsync(IPipeResource connected,IProcessResource retained,CancellationToken ct)
-            => Pending is null?ValueTask.FromResult(Facts(App)):new(Pending.Task);
+        {
+            Calls++; if(ExpectedPipe is not null)Assert.Same(ExpectedPipe,connected);
+            if(ExpectedResource is not null)Assert.Same(ExpectedResource,retained);
+            return Pending is null?ValueTask.FromResult(Snapshot??Facts(App)):new(Pending.Task);
+        }
     }
     [Fact] public async Task PeerVerificationIsBoundedAndRetainsOriginalUntilQuerySettles()
     {
