@@ -1,5 +1,14 @@
 # Recover the project on a new computer
 
+LATEST2026-12-02 — BATCH C CHECKLIST PREPARED, EXECUTION NOT APPROVED:
+Read [batch C checklist](../superpowers/plans/2026-12-02-guardian-batch-c-checklist.md).
+Source baseline6e1bcd96; historical575 tests were not rerun during planning.
+C1 serialized owner/deadlines; C2 receipt/identity/send/settlement; C3 sole-launch
+coordinator and phone cancellation; C4 inert helper source plus source review.
+Only documentation changed. No implementation/test execution/App or helper build,
+guardian/App launch. Exact checks and290/300/360s unchanged. Confirm checklist and
+obtain separate source/mock execution approval; D/native/live remain gated.
+
 LATEST2026-12-02 — BATCH B FOLLOW-UP REVIEW FIX PASS COMPLETE:
 Read [final follow-up disposition](../roadmap/2026-12-02-guardian-b-followup.md).
 The previously stalled session83641 was terminated with explicit user approval,
