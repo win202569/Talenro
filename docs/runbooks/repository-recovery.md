@@ -1,5 +1,19 @@
 # Recover the project on a new computer
 
+LATEST2026-12-02 — BATCH C UNACCEPTED SOURCE CHECKPOINT, CONTRACT REVISION BLOCKED:
+Read [C review/blocker](../roadmap/2026-12-02-guardian-batch-c-review-blocker.md)
+and [implementation evidence](../roadmap/2026-12-02-guardian-phase2-batch-c.md).
+Sourcef7c52b03:592/592 managed,0fail/skip,exit0;30 mock PowerShell assertions.
+One Critical and seven Important independent-review findings remain open; these
+counts do not prove the missing cases. The one repair pass has not begun.
+Do not build/run or wire this candidate into production; do not trust its final
+acceptance result. Need approval to design explicit invocation binding, coordinator
+cancellation/late-retirement and evidence-provenance contracts before schema edits.
+No App/helper build/restore, guardian/App/native run or pin update occurred.
+Keep all290/300/360s and exact identity requirements. Source/tests/docs are an
+unfinished dev checkpoint, not main acceptance. Resume from the development branch;
+preserve old binaries/raw records. No second final review or live approval implied.
+
 LATEST2026-12-02 — BATCH C CHECKLIST PREPARED, EXECUTION NOT APPROVED:
 Read [batch C checklist](../superpowers/plans/2026-12-02-guardian-batch-c-checklist.md).
 Source baseline6e1bcd96; historical575 tests were not rerun during planning.
