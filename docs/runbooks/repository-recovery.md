@@ -1,5 +1,11 @@
 # Recover the project on a new computer
 
+LATEST2026-12-02 — BATCH A PURE CODE VERIFIED, REVIEW PENDING:
+Read [batch A checkpoint](../roadmap/2026-12-02-guardian-phase2-batch-a.md).
+Fresh baseline467/467; scoped76/76; full485/485. Pure control-v2 and handshake
+only; no native/App/helper build or launch. Complete review disposition before
+handoff. B/C/D still need separate approval; old artifacts/receipts unchanged.
+
 LATEST — H1/H2 DESIGN APPROVED, BATCH EXECUTION NOT YET APPROVED:
 Read [phase2 execution checklist](../superpowers/plans/2026-11-16-windows-guardian-phase2-execution-checklist.md).
 H1/H2 no longer await design approval. Proposed A=pure protocol/handshake/mock

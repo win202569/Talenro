@@ -1,0 +1,29 @@
+namespace Talenro.Observation.CloseGuardian;
+
+public enum AdapterStatus { Pending, Success, Rejected, TimedOut, Unknown, Failed }
+public sealed record AdapterResult<T>(AdapterStatus Status, T? Value, string ErrorCode) where T : class;
+public enum PeerRole { Coordinator, Guardian, Application }
+
+// Pure authenticated data, not a native handle or permission to act on a process.
+public sealed record ControlEnvelopeV2(FrameDirection Direction, FrameKind Kind, GuardianPolicy Policy,
+    ulong Sequence, ProcessIdentity Coordinator, ProcessIdentity Guardian, ProcessIdentity App,
+    ulong RecipientAppHandle, long DeadlineMs, CloseReason Reason)
+{
+    public override string ToString() => "ControlEnvelopeV2 [private authenticated data]";
+}
+
+public sealed class BoundSession
+{
+    internal BoundSession(GuardianPolicy policy, ProcessIdentity guardian, ProcessIdentity app,
+        string guardianChallenge, string appChallenge, ulong nextSend, ulong nextReceive)
+    { Policy=policy; Guardian=guardian; App=app; GuardianChallenge=guardianChallenge;
+      AppChallenge=appChallenge; NextSend=nextSend; NextReceive=nextReceive; }
+    public GuardianPolicy Policy { get; }
+    public ProcessIdentity Guardian { get; }
+    public ProcessIdentity App { get; }
+    public string GuardianChallenge { get; }
+    public string AppChallenge { get; }
+    public ulong NextSend { get; }
+    public ulong NextReceive { get; }
+    public override string ToString() => "BoundSession [private authenticated data]";
+}

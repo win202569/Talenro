@@ -40,7 +40,9 @@ public class GuardianSessionTests
         if(fault=="hung-receipt")
         { Assert.Equal(CloseEffect.Finish,g.Advance(GuardianStateTests.Valid(GuardianEventKind.Tick),360000).Effect); return; }
         Assert.Equal(CloseEffect.SendClose,g.Advance(GuardianStateTests.Valid(GuardianEventKind.ClaimWritten),290001).Effect);
-        var request=GuardianApplicationCloseTests.Request;
+        var request=GuardianApplicationCloseTests.Request with {Frame=GuardianProtocol.Encode(
+            GuardianApplicationCloseTests.Frame with {Reason=g.RequestReason},GuardianApplicationCloseTests.Key)};
+        if(fault=="observer-loss") Assert.Equal(CloseReason.ParentLost,GuardianProtocol.Decode(request.Frame!,GuardianApplicationCloseTests.Key).Reason);
         if(fault=="pipe-replacement") request=request with {Peer=GuardianIdentityTests.Evidence with {RetainedCreation=1}};
         if(fault=="truncated") request=request with {Frame=request.Frame![..^1]};
         var result=a.Advance(request,fault=="suspend"?360000:290002,GuardianApplicationCloseTests.Key);
@@ -58,5 +60,20 @@ public class GuardianSessionTests
         Assert.False(new GuardianPhoneSteps().TryPrompt(0,1,false));
         var late=new GuardianPhoneSteps(); Assert.True(late.TryPrompt(0,100,true));
         Assert.False(late.Confirm(0,60101)); Assert.False(late.Confirm(0,60102));
+    }
+    [Theory]
+    [InlineData(GuardianEventKind.Early,10000,CloseReason.Early)]
+    [InlineData(GuardianEventKind.ParentLost,10001,CloseReason.ParentLost)]
+    public void Pre290ReasonSurvivesWireWithoutScheduledCoverage(GuardianEventKind trigger,long now,CloseReason expected)
+    {
+        var guardian=GuardianStateTests.Armed();
+        Assert.Equal(CloseEffect.ClaimReceipt,guardian.Advance(GuardianStateTests.Valid(trigger),now).Effect);
+        Assert.Equal(expected,guardian.RequestReason);
+        Assert.Equal(CloseEffect.SendClose,guardian.Advance(GuardianStateTests.Valid(GuardianEventKind.ClaimWritten),now+1).Effect);
+        var frame=GuardianApplicationCloseTests.Frame with {Reason=guardian.RequestReason};
+        Assert.Equal(expected,GuardianProtocol.Decode(GuardianProtocol.Encode(frame,GuardianApplicationCloseTests.Key),GuardianApplicationCloseTests.Key).Reason);
+        var evidence=new CloseEvidence(now,now+1,now+2,now+3,now+4,now+5,true,true,true,true,
+            guardian.RequestReason!=CloseReason.Deadline);
+        Assert.Equal(CloseVerdict.NotExercised,GuardianVerdict.Evaluate(evidence));
     }
 }
