@@ -65,4 +65,13 @@ public class GuardianReceiptTests
                 null,null,null,outcome=="COMPLETED"?0:null,outcome=="COMPLETED"?true:null,null,null,false)};
         Assert.Equal(accepted,(await sink.AppendAsync(row,300000,default)).Status==AdapterStatus.Success);
     }
+    [Fact] public async Task LateFlushSettlementIsVisibleButNeverAcknowledgesReceipt()
+    {
+        var w=new Writer{Pending=new(TaskCreationOptions.RunContinuationsAsynchronously)}; var time=new GuardianTransportTests.Time();
+        var sink=Sink(w,time); var pending=sink.AppendAsync(Context,300000,default).AsTask(); time.Advance(360000);
+        var result=await pending; Assert.Equal(AdapterStatus.Unknown,result.Status); Assert.Null(result.Value);
+        Assert.NotNull(result.Settlement); Assert.False(result.Settlement.IsCompleted);
+        w.Pending.SetResult(); var settled=await result.Settlement; Assert.True(settled.AllSettled);
+        Assert.Equal(AdapterStatus.Unknown,result.Status); Assert.Null(result.Value); Assert.Equal(1,w.Appends);
+    }
 }

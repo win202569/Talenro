@@ -35,7 +35,7 @@ public sealed class GuardianReceipts(GuardianPolicy policy,ProcessIdentity subje
                 return new ReceiptStamp(BoundedPort.Now(clock,deadlineMs)??throw new TimeoutException());
             },clock,waiter,deadlineMs,ct);
             if(result.Status!=AdapterStatus.Success || Volatile.Read(ref failed)!=0)
-            { Interlocked.Exchange(ref failed,1); return new(result.Status==AdapterStatus.Success?AdapterStatus.Rejected:result.Status,null,"ReceiptNotCommitted"); }
+            { Interlocked.Exchange(ref failed,1); return result with {Status=result.Status==AdapterStatus.Success?AdapterStatus.Rejected:result.Status,Value=null,ErrorCode="ReceiptNotCommitted"}; }
             last=row.ElapsedMs; next++; finalized=row.Evidence.Finalized;
             return result;
         }

@@ -22,16 +22,19 @@ public class GuardianTransportTests
         public byte[] Input=Frame(20); public int Position,Disposals,Accepts,Writes,Reads;
         public int Chunk=2; public Time? Clock; public long Completion=299999;
         public TaskCompletionSource<int>? PendingWrite;
+        public TaskCompletionSource<IPipeResource>? PendingAccept;
+        public int? WriteCount;
         public bool NullAccept;
+        public Action? OnAccept;
         public bool ThrowOnDispose;
         public ReadOnlyMemory<byte> PendingBuffer;
         public ValueTask<IPipeResource> AcceptAsync(PipeConfiguration config,CancellationToken ct)
-        { Accepts++; return ValueTask.FromResult<IPipeResource>(NullAccept?null!:this); }
+        { Accepts++; OnAccept?.Invoke(); return PendingAccept is not null?new(PendingAccept.Task):ValueTask.FromResult<IPipeResource>(NullAccept?null!:this); }
         public ValueTask<int> ReadAsync(Memory<byte> dst,CancellationToken ct)
         { Reads++; int n=Math.Min(Math.Min(Chunk,dst.Length),Input.Length-Position); Input.AsMemory(Position,n).CopyTo(dst);Position+=n;return ValueTask.FromResult(n); }
         public ValueTask<int> WriteAsync(ReadOnlyMemory<byte> src,CancellationToken ct)
         { Writes++; PendingBuffer=src; if(PendingWrite is not null)return new(PendingWrite.Task);
-          if(Clock is not null)Clock.Now=Completion; return ValueTask.FromResult(src.Length); }
+          if(Clock is not null)Clock.Now=Completion; return ValueTask.FromResult(WriteCount??src.Length); }
         public void Dispose() { Disposals++; if(ThrowOnDispose)throw new InvalidOperationException("private-gateway-payload"); }
     }
     internal static byte[] Frame(int length) { var b=new byte[length]; BinaryPrimitives.WriteUInt32LittleEndian(b,(uint)(length-4));return b; }
@@ -129,5 +132,111 @@ public class GuardianTransportTests
         time.OnRead=()=>{if(++reads==2)cancel.Cancel();}; var p=new Pipe();
         Assert.Null((await Port(p,time).AcceptOnceAsync(10000,cancel.Token)).Value);
         Assert.Equal(0,p.Accepts);
+    }
+    [Theory][InlineData(9999,true)][InlineData(10000,true)][InlineData(10001,false)]
+    public async Task AcceptCompletionUsesInclusiveTenSecondBoundary(long completed,bool allowed)
+    {
+        var time=new Time{Now=9999}; var p=new Pipe{OnAccept=()=>time.Now=completed};
+        var result=await Port(p,time).AcceptOnceAsync(10000,default);
+        Assert.Equal(allowed,result.Status==AdapterStatus.Success);
+        result.Value?.Dispose(); Assert.Equal(1,p.Accepts);
+    }
+    [Theory][InlineData(10000,1)][InlineData(10001,0)]
+    public async Task AcceptStartAtBoundaryDoesNotRenewBudget(long start,int submissions)
+    {
+        var time=new Time{Now=start}; var p=new Pipe();
+        var result=await Port(p,time).AcceptOnceAsync(10000,default);
+        Assert.Equal(submissions,p.Accepts); Assert.Equal(start==10000,result.Value is not null); result.Value?.Dispose();
+    }
+    [Theory][InlineData(0)][InlineData(7)]
+    public async Task PartialWriteConsumesAttemptWithoutRemainderRetry(int count)
+    {
+        var p=new Pipe{WriteCount=count}; var port=Port(p,new Time()); using var lease=new PipeLease(p);
+        Assert.Null((await port.SendOnceAsync(lease,Frame(20),300000,default)).Value);
+        Assert.Null((await port.SendOnceAsync(lease,Frame(20),300000,default)).Value);
+        Assert.Equal(1,p.Writes); Assert.Equal(20,p.PendingBuffer.Length);
+    }
+    private sealed class InvalidPeerProbe(IPipeResource expectedPipe,IProcessResource expectedResource):IPeerProbe
+    {
+        public int Queries;
+        public ValueTask<ProcessFacts> QueryAsync(IPipeResource pipe,IProcessResource process,CancellationToken ct)
+        {
+            Assert.Same(expectedPipe,pipe); Assert.Same(expectedResource,process); Queries++;
+            var facts=GuardianPeerIdentityTests.Facts(GuardianPeerIdentityTests.App);
+            return ValueTask.FromResult(facts with {Identity=facts.Identity with {ConnectedPeerPid=999}});
+        }
+    }
+    [Fact] public async Task InvalidFirstConnectedPeerCannotTriggerReaccept()
+    {
+        var time=new Time(); var p=new Pipe(); var port=Port(p,time);
+        using var lease=(await port.AcceptOnceAsync(10000,default)).Value!;
+        var process=new GuardianPeerIdentityTests.Resource(GuardianPeerIdentityTests.Facts(GuardianPeerIdentityTests.App));
+        using var retained=new ProcessLease(process,GuardianPeerIdentityTests.App); var probe=new InvalidPeerProbe(p,process);
+        var verifier=new PeerIdentity(GuardianPeerIdentityTests.Policy,probe,time,time);
+        Assert.Null((await verifier.VerifyAsync(lease,retained,GuardianPeerIdentityTests.App,PeerRole.Application,10000,default)).Value);
+        Assert.Null((await port.AcceptOnceAsync(10000,default)).Value); Assert.Equal(1,p.Accepts); Assert.Equal(1,probe.Queries);
+        Assert.Equal(0,p.Writes); Assert.Equal(0,p.Reads);
+    }
+    [Theory][InlineData(false)][InlineData(true)]
+    public async Task LateAcceptSettlementReportsCleanupWithoutRestoringAuthority(bool cleanupFails)
+    {
+        var time=new Time(); var p=new Pipe{PendingAccept=new(TaskCreationOptions.RunContinuationsAsynchronously),ThrowOnDispose=cleanupFails};
+        var port=Port(p,time); var pending=port.AcceptOnceAsync(10000,default).AsTask(); time.Advance(360000);
+        var result=await pending; Assert.Equal(AdapterStatus.Unknown,result.Status); Assert.Null(result.Value);
+        Assert.NotNull(result.Settlement); Assert.False(result.Settlement.IsCompleted); Assert.Equal(0,p.Disposals);
+        p.PendingAccept.SetResult(p); var settled=await result.Settlement;
+        Assert.True(settled.OperationEnded); Assert.Equal(!cleanupFails,settled.AllSettled); Assert.Equal(1,p.Disposals);
+        Assert.Equal(360000,settled.CompletedMs); Assert.False(settled.WithinObservationCap);
+        Assert.Null((await port.AcceptOnceAsync(10000,default)).Value); Assert.Equal(1,p.Accepts);
+        Assert.Equal(AdapterStatus.Unknown,result.Status);
+    }
+    private sealed class FaultedWaiter:IDeadlineWaiter
+    { public Task WaitUntilAsync(long deadline,CancellationToken ct)=>Task.FromException(new InvalidOperationException("private-waiter-error")); }
+    [Fact] public async Task FaultedWaiterPreventsSubmissionAndReportsSettlement()
+    {
+        var time=new Time(); var p=new Pipe(); var port=new LocalPipe(p,Config,GuardianPeerIdentityTests.Policy,time,new FaultedWaiter());
+        var result=await port.AcceptOnceAsync(10000,default);
+        Assert.Equal(AdapterStatus.Failed,result.Status); Assert.Equal(0,p.Accepts); Assert.Null(result.Value);
+        Assert.NotNull(result.Settlement); var settled=await result.Settlement;
+        Assert.False(settled.Submitted); Assert.True(settled.WaiterEnded);
+        Assert.DoesNotContain("private-waiter-error",settled.ToString());
+    }
+    private sealed class HeldWaiter:IDeadlineWaiter
+    {
+        public TaskCompletionSource Completion=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task WaitUntilAsync(long deadline,CancellationToken ct)=>Completion.Task;
+    }
+    [Fact] public async Task IgnoredWaiterCancellationDoesNotClaimAllSettled()
+    {
+        var p=new Pipe(); var time=new Time(); var waiter=new HeldWaiter();
+        var port=new LocalPipe(p,Config,GuardianPeerIdentityTests.Policy,time,waiter);
+        var result=await port.AcceptOnceAsync(10000,default);
+        Assert.Equal(AdapterStatus.Success,result.Status); Assert.NotNull(result.Settlement);
+        Assert.False(result.Settlement.IsCompleted); time.Now=360000; Assert.False(result.Settlement.IsCompleted);
+        waiter.Completion.SetResult(); var settled=await result.Settlement;
+        Assert.True(settled.AllSettled); Assert.False(settled.WithinObservationCap); result.Value!.Dispose();
+    }
+    [Fact] public async Task PromptSettlementHasItsOwnObservedCompletionTime()
+    {
+        var p=new Pipe(); var result=await Port(p,new Time()).AcceptOnceAsync(10000,default);
+        var settled=await result.Settlement!;
+        Assert.Equal(500,settled.CompletedMs); Assert.True(settled.WithinObservationCap); result.Value!.Dispose();
+    }
+    [Theory][InlineData(false)][InlineData(true)]
+    public async Task SynchronousSubmissionReturningAfterCapCannotAuthorizeAnything(bool blockWaiter)
+    {
+        using var release=new ManualResetEventSlim();
+        var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Action blocked=()=>{entered.TrySetResult();release.Wait();};
+        var time=new Time(); var p=new Pipe();
+        if(blockWaiter)time.OnWait=blocked;else p.OnAccept=blocked;
+        var port=Port(p,time); var pending=Task.Run(async()=>await port.AcceptOnceAsync(10000,default));
+        await entered.Task;
+        try { time.Advance(360000); Assert.Equal(0,p.Disposals); }
+        finally { release.Set(); }
+        var result=await pending; Assert.Null(result.Value); Assert.NotEqual(AdapterStatus.Success,result.Status);
+        Assert.NotNull(result.Settlement); var settled=await result.Settlement;
+        Assert.True(settled.AllSettled); Assert.False(settled.WithinObservationCap);
+        Assert.Equal(blockWaiter?0:1,p.Accepts); Assert.Equal(blockWaiter?0:1,p.Disposals);
     }
 }

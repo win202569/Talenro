@@ -27,54 +27,84 @@ public sealed class PipeLease:IDisposable
     private void Release() { try { Resource.Dispose(); settled.TrySetResult(); } catch { settled.TrySetException(new InvalidOperationException("PipeReleaseFailed")); } }
     public void Dispose() { lock(gate) { if(closed)return; closed=true; if(users==0)Release(); } }
 }
-// Deadline waiting is injected; no background timer/native gateway is constructed here.
+// Gateways and waiters MUST return promptly to their first asynchronous suspension.
+// A synchronously blocked submission cannot be interrupted by this managed wrapper.
+// No background native worker, timer or default gateway is constructed here.
 internal static class BoundedPort
 {
-    internal static long? Now(IGuardianClock clock,long deadline)
+    internal static long? Now(IGuardianClock clock,long deadline,bool inclusiveHandshake=false)
     {
         var r=clock.ElapsedMs();
         return deadline is >0 and <=360000 && r.Status==AdapterStatus.Success && r.Value?.Value is >=0 &&
-            r.Value.Value<deadline ? r.Value.Value : null;
+            (r.Value.Value<deadline || (inclusiveHandshake && deadline<=10000 && r.Value.Value==deadline)) ? r.Value.Value : null;
     }
     internal static async ValueTask<AdapterResult<T>> Run<T>(Func<CancellationToken,Task<T>> action,
-        IGuardianClock clock,IDeadlineWaiter waiter,long deadline,CancellationToken ct,Action<T>? discard=null) where T:class
+        IGuardianClock clock,IDeadlineWaiter waiter,long deadline,CancellationToken ct,Func<T,Task>? discard=null,bool inclusiveHandshake=false) where T:class
     {
-        if(ct.IsCancellationRequested || Now(clock,deadline) is null) return new(AdapterStatus.TimedOut,null,"PortDeadline");
+        if(ct.IsCancellationRequested || Now(clock,deadline,inclusiveHandshake) is null) return new(AdapterStatus.TimedOut,null,"PortDeadline");
         var operationCancel=CancellationTokenSource.CreateLinkedTokenSource(ct); var waitCancel=new CancellationTokenSource();
         Task<T>? operation=null;
+        Task? timeout=null;
+        bool delivered=false;
+        var settlement=new TaskCompletionSource<PortSettlement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        AdapterResult<T> Report(AdapterStatus status,T? value,string error)=>new(status,value,error){Settlement=settlement.Task};
         try
         {
             var cancelled=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using var registration=ct.Register(()=>cancelled.TrySetResult());
-            var timeout=waiter.WaitUntilAsync(deadline,waitCancel.Token);
+            // Millisecond observations: first invalid value for inclusive handshake is deadline+1.
+            // This flag cannot make the 300000/360000 caps inclusive or renew the origin.
+            timeout=waiter.WaitUntilAsync(inclusiveHandshake && deadline<=10000?deadline+1:deadline,waitCancel.Token);
             // No submission after a cancellation/deadline observed while arming the waiter.
-            if(ct.IsCancellationRequested || timeout.IsCompleted || Now(clock,deadline) is null)
-                return new(AdapterStatus.TimedOut,null,"PortStartBlocked");
+            if(ct.IsCancellationRequested || timeout.IsCompleted || Now(clock,deadline,inclusiveHandshake) is null)
+                return Report(timeout.IsFaulted?AdapterStatus.Failed:AdapterStatus.TimedOut,null,"PortStartBlocked");
             operationCancel.Token.ThrowIfCancellationRequested();
             operation=action(operationCancel.Token);
             var winner=await Task.WhenAny(operation,timeout,cancelled.Task).ConfigureAwait(false);
-            if(winner==operation && !ct.IsCancellationRequested && Now(clock,deadline) is not null)
+            if(winner==operation && !ct.IsCancellationRequested && Now(clock,deadline,inclusiveHandshake) is not null)
             {
                 var value=await operation.ConfigureAwait(false);
-                operationCancel.Dispose(); operationCancel=null!;
-                return value is null?new(AdapterStatus.Failed,null,"MissingPortValue"):new(AdapterStatus.Success,value,"");
+                delivered=value is not null;
+                return value is null?Report(AdapterStatus.Failed,null,"MissingPortValue"):Report(AdapterStatus.Success,value,"");
             }
-            return new(AdapterStatus.Unknown,null,"PortUnsettled");
+            return Report(timeout.IsFaulted?AdapterStatus.Failed:AdapterStatus.Unknown,null,"PortUnsettled");
         }
-        catch { return new(AdapterStatus.Failed,null,"PortFailed"); }
+        catch { return Report(AdapterStatus.Failed,null,"PortFailed"); }
         finally
         {
-            _=CancelWait(waitCancel);
-            if(operationCancel is not null) _=Retire(operationCancel,operation,discard);
+            _=Settle(operationCancel,waitCancel,operation,timeout,delivered,discard,settlement,clock);
         }
     }
-    private static async Task CancelWait(CancellationTokenSource cancel)
-    { try { await cancel.CancelAsync().ConfigureAwait(false); } catch { } finally { cancel.Dispose(); } }
-    private static async Task Retire<T>(CancellationTokenSource cancel,Task<T>? pending,Action<T>? discard)
+    private static async Task<bool> Cancel(CancellationTokenSource cancel)
+    { try { await cancel.CancelAsync().ConfigureAwait(false); return true; } catch { return false; } }
+    private static async Task Settle<T>(CancellationTokenSource operationCancel,CancellationTokenSource waitCancel,
+        Task<T>? operation,Task? timeout,bool delivered,Func<T,Task>? discard,TaskCompletionSource<PortSettlement> completion,IGuardianClock clock)
     {
-        try { await cancel.CancelAsync().ConfigureAwait(false); } catch { }
-        try { if(pending is not null) { var value=await pending.ConfigureAwait(false); discard?.Invoke(value); } } catch { }
-        finally { cancel.Dispose(); }
+        // Cancellation acknowledgment is not task completion. Keep resources until actual
+        // completion and expose pending settlement if either operation/waiter never ends.
+        var cancelOperation=Cancel(operationCancel); var cancelWait=Cancel(waitCancel);
+        bool operationEnded=false,waiterEnded=false,cleanup=true; string error="";
+        try
+        {
+            T? value=default;
+            try { if(operation is not null)value=await operation.ConfigureAwait(false); }
+            catch { error="OperationFailed"; }
+            operationEnded=true;
+            if(!delivered && value is not null && discard is not null)
+            { try { await discard(value).ConfigureAwait(false); } catch { cleanup=false; error="CleanupFailed"; } }
+            try { if(timeout is not null)await timeout.ConfigureAwait(false); }
+            catch(OperationCanceledException) { }
+            catch { error="WaiterFailed"; }
+            waiterEnded=true;
+            var cancellationEnded=await cancelOperation.ConfigureAwait(false) & await cancelWait.ConfigureAwait(false);
+            if(!cancellationEnded)error="CancellationFailed";
+            var observed=clock.ElapsedMs();
+            long? completed=observed.Status==AdapterStatus.Success && observed.Value?.Value is >=0?observed.Value.Value:null;
+            if(completed is null)error="SettlementClockInvalid";
+            completion.TrySetResult(new(operation is not null,operationEnded,waiterEnded,cancellationEnded,cleanup,error,completed));
+        }
+        catch { completion.TrySetResult(new(operation is not null,operationEnded,waiterEnded,false,false,"SettlementFailed")); }
+        finally { operationCancel.Dispose(); waitCancel.Dispose(); }
     }
 }
 public sealed record SendReceipt(long StartedMs,long CompletedMs,int BytesWritten,bool FullFrame);
@@ -98,7 +128,7 @@ public sealed class LocalPipe(IPipeAcceptor acceptor,PipeConfiguration config,Pe
         {
             slot=0;
             if(result.Status!=AdapterStatus.Success)failed=1;
-            return failed!=0 && result.Status==AdapterStatus.Success?new(AdapterStatus.Unknown,null,"PipeSessionFailed"):result;
+            return failed!=0 && result.Status==AdapterStatus.Success?result with {Status=AdapterStatus.Unknown,Value=null,ErrorCode="PipeSessionFailed"}:result;
         }
     }
     private void Fail() { lock(sessionGate)failed=1; }
@@ -109,7 +139,7 @@ public sealed class LocalPipe(IPipeAcceptor acceptor,PipeConfiguration config,Pe
             string.IsNullOrWhiteSpace(policy.UserSid) || config.UserSid!=policy.UserSid)
             return new(AdapterStatus.Rejected,null,"PipeConfigurationRejected");
         return await BoundedPort.Run(async token=>new PipeLease(await acceptor.AcceptAsync(config,token).ConfigureAwait(false)),
-            clock,waiter,Math.Min(deadlineMs,10000),ct,lease=>lease.Dispose());
+            clock,waiter,Math.Min(deadlineMs,10000),ct,async lease=>{lease.Dispose(); await lease.Settled.ConfigureAwait(false);},inclusiveHandshake:true);
     }
     public async ValueTask<AdapterResult<byte[]>> ReadOneAsync(PipeLease pipe,long deadlineMs,CancellationToken ct)
     {
