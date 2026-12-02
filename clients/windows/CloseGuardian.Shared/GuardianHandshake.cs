@@ -12,6 +12,8 @@ public sealed class GuardianHandshake : IDisposable
     private int step;
     private long last=-1;
     private bool failed;
+    private byte[]? prepared;
+    private long preparedAt;
     private static readonly FrameKind[] Kinds=[FrameKind.Hello,FrameKind.Challenge,FrameKind.Proof,FrameKind.Bound,FrameKind.Bound];
     private static readonly ulong[] Sequences=[1,1,2,2,3];
     public GuardianHandshake(PeerRole role,GuardianPolicy policy,ProcessIdentity guardian,ProcessIdentity app,
@@ -26,6 +28,20 @@ public sealed class GuardianHandshake : IDisposable
         appChallenge=role==PeerRole.Application?localChallenge:new string('0',64);
     }
     public AdapterResult<BoundSession> Receive(byte[] frame,long elapsedMs) => Advance(frame,elapsedMs,false);
+    internal AdapterResult<byte[]> PrepareNextOutbound(long elapsedMs)
+    {
+        lock(gate)
+        {
+            var direction=role==PeerRole.Guardian?FrameDirection.GuardianToApp:FrameDirection.AppToGuardian;
+            if(failed || prepared is not null || step>=Kinds.Length || elapsedMs<last || elapsedMs<0 || elapsedMs>10000 ||
+                direction!=(step%2==0?FrameDirection.AppToGuardian:FrameDirection.GuardianToApp))
+            { Reject(AdapterStatus.Rejected); return new(AdapterStatus.Rejected,null,"HandshakeSendRejected"); }
+            var frame=new GuardianFrame(ChannelDomain.Application,direction,Kinds[step],policy,Sequences[step],guardian,app,
+                guardianChallenge,appChallenge,300000,CloseReason.None);
+            var bytes=GuardianProtocol.Encode(frame,key); prepared=bytes.ToArray(); preparedAt=elapsedMs;
+            return new(AdapterStatus.Success,bytes,"");
+        }
+    }
     // Sent means full send completed; callers may never report intent as completion.
     public AdapterResult<BoundSession> Sent(byte[] frame,long elapsedMs) => Advance(frame,elapsedMs,true);
     private AdapterResult<BoundSession> Advance(byte[] bytes,long elapsed,bool sent)
@@ -33,6 +49,11 @@ public sealed class GuardianHandshake : IDisposable
         lock(gate)
         {
             if(failed || step>=Kinds.Length) return Reject(AdapterStatus.Rejected);
+            if(prepared is not null)
+            {
+                if(!sent || elapsed<preparedAt || bytes is null || !bytes.AsSpan().SequenceEqual(prepared))return Reject(AdapterStatus.Rejected);
+                CryptographicOperations.ZeroMemory(prepared); prepared=null;
+            }
             if(elapsed<0 || elapsed<last) return Reject(AdapterStatus.Rejected);
             if(elapsed>10000) return Reject(AdapterStatus.TimedOut);
             last=elapsed;
@@ -62,8 +83,8 @@ public sealed class GuardianHandshake : IDisposable
         }
     }
     private AdapterResult<BoundSession> Reject(AdapterStatus status)
-    { failed=true; CryptographicOperations.ZeroMemory(key); return new(status,null,"HandshakeRejected"); }
-    public void Dispose() { lock(gate) { failed=true; CryptographicOperations.ZeroMemory(key); } }
+    { failed=true; CryptographicOperations.ZeroMemory(key); if(prepared is not null){CryptographicOperations.ZeroMemory(prepared);prepared=null;} return new(status,null,"HandshakeRejected"); }
+    public void Dispose() { lock(gate) Reject(AdapterStatus.Rejected); }
 }
 public enum ControlIntent { None, AdoptHandle, EarlyClose, Abort }
 public sealed record ControlProgress(ControlIntent Intent,ulong Handle)
@@ -99,6 +120,17 @@ public sealed class GuardianControlSession : IDisposable
     public bool AppArmed { get { lock(gate) return armed; } }
     public bool ClaimLaunch() { lock(gate) { if(!LaunchAllowed) return false; launched=true; return true; } }
     public AdapterResult<ControlProgress> Receive(byte[] frame,long elapsedMs) => Advance(frame,elapsedMs,false);
+    internal AdapterResult<byte[]> PrepareAcknowledgement(long elapsedMs)
+    {
+        lock(gate)
+        {
+            if(role!=PeerRole.Guardian || assignedPolicy is null || app is null ||
+                !((stage==2 && adopted) || (stage==3 && armed)))
+            { Reject(); return new(AdapterStatus.Rejected,null,"ControlAckRejected"); }
+            return PrepareSend(new(FrameDirection.GuardianToCoordinator,FrameKind.Ack,assignedPolicy,nextGuardian,
+                coordinator,guardian,app,0,300000,CloseReason.None),elapsedMs);
+        }
+    }
     // The adapter may send only these bytes, once. Sent records full physical completion.
     public AdapterResult<byte[]> PrepareSend(ControlEnvelopeV2 frame,long elapsedMs)
     {

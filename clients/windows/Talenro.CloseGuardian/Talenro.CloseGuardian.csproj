@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../CloseGuardian.Shared/GuardianContracts.cs" Link="Guardian/GuardianContracts.cs" />
+    <Compile Include="../CloseGuardian.Shared/GuardianAdapterContracts.cs" Link="Guardian/GuardianAdapterContracts.cs" />
+    <Compile Include="../CloseGuardian.Shared/GuardianProtocol.cs" Link="Guardian/GuardianProtocol.cs" />
+    <Compile Include="../CloseGuardian.Shared/GuardianControlProtocol.cs" Link="Guardian/GuardianControlProtocol.cs" />
+    <Compile Include="../CloseGuardian.Shared/GuardianHandshake.cs" Link="Guardian/GuardianHandshake.cs" />
+    <Compile Include="../CloseGuardian.Shared/GuardianState.cs" Link="Guardian/GuardianState.cs" />
+    <Compile Include="../CloseGuardian.Shared/GuardianEffectRunner.cs" Link="Guardian/GuardianEffectRunner.cs" />
+    <Compile Include="../CloseGuardian.Windows/PeerIdentity.cs" Link="Guardian/PeerIdentity.cs" />
+    <Compile Include="../CloseGuardian.Windows/LocalPipe.cs" Link="Guardian/LocalPipe.cs" />
+    <Compile Include="../CloseGuardian.Windows/GuardianClock.cs" Link="Guardian/GuardianClock.cs" />
+    <Compile Include="../CloseGuardian.Windows/GuardianReceipts.cs" Link="Guardian/GuardianReceipts.cs" />
+  </ItemGroup>
+</Project>

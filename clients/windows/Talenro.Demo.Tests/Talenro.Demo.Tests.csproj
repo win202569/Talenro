@@ -5,6 +5,9 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../CloseGuardian.Shared/GuardianEffectRunner.cs" Link="Guardian/GuardianEffectRunner.cs" />
+    <Compile Include="../CloseGuardian.Shared/GuardianCoordinator.cs" Link="Guardian/GuardianCoordinator.cs" />
+    <Compile Include="../Talenro.CloseGuardian/GuardianHost.cs" Link="Guardian/GuardianHost.cs" />
     <Compile Include="../CloseGuardian.Windows/PeerIdentity.cs" Link="Guardian/PeerIdentity.cs" />
     <Compile Include="../CloseGuardian.Windows/GuardianClock.cs" Link="Guardian/GuardianClock.cs" />
     <Compile Include="../CloseGuardian.Windows/LocalPipe.cs" Link="Guardian/LocalPipe.cs" />

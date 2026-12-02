@@ -43,8 +43,11 @@ public sealed class GuardianReceipts(GuardianPolicy policy,ProcessIdentity subje
         finally { Interlocked.Exchange(ref busy,0); }
     }
     private bool Valid(ReceiptRow row)
+        =>ValidateSchema(policy,subject,producer,manifest,writer.Owner,row,next,finalized);
+    internal static bool ValidateSchema(GuardianPolicy policy,ProcessIdentity subject,PeerRole producer,string manifest,
+        ReceiptOwner owner,ReceiptRow row,ulong next,bool finalized)
     {
-        var owner=writer.Owner; var e=row.Evidence;
+        var e=row.Evidence;
         if(finalized || !GuardianValidation.Policy(policy) || !GuardianValidation.Identity(subject) ||
             !GuardianValidation.Hex(manifest,64) || !Enum.IsDefined(producer) ||
             owner.RunId!=policy.RunId || owner.Producer!=producer || !owner.ExclusiveCreate || !owner.AppendOnly ||
