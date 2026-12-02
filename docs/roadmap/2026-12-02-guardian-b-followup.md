@@ -1,5 +1,42 @@
 # Batch B four-item follow-up — source/mock evidence
 
+## Final follow-up disposition — 2026-12-02
+
+User explicitly authorized termination of ONLY the stalled managed test tree and
+continuation of the existing review fix pass. Fresh CIM matched PID, parent,
+creation instant and command lines; retained Process objects had matching start
+times. Terminated12708(testhost),19072(vstest),6212(dotnet test) and its child
+11028(conhost), confirming each exit; subsequent matching inventory empty.
+Original session83641 ended exit1, not a passing test run. No other process touched.
+
+The same one-pass review repair is now complete (no second independent review):
+- CancellationOwner retains the one cancellation invocation and forwards caller
+  cancellation without linking an independently cancelling source. All settlement
+  callers join that same task. Late accept cleanup waits for callback retirement.
+- Test-only generation ticket now binds its exact issuing table in addition to
+  value/generation/identity; a foreign genuine colliding ticket is rejected.
+- Final handoff checks cancellation and waiter completion after its clock sample;
+  rejected results retain cleanup evidence and cannot grant a lease or retry.
+
+Test coordination ruling: bound the new synthetic callback hold and test waits to
+5s, with finally-release. This shortens previously unbounded test waits, does not
+increase runner timeouts or alter simulated production290/300/360s deadlines.
+Cost: an unusually slow test host can fail the fixture; it cannot convert a failure
+into acceptance. No application timer, native worker or new runtime retry added.
+RED: five focused cases failed. Caller-cancellation case failed on callback-release
+timeout, NOT a direct observation of premature AllSettled; this also reproduces the
+blocking coordination symptom. Deadline case observed premature disposal (1 vs0).
+Foreign-ticket and both handoff cases observed unauthorized non-null leases.
+GREEN: same five cases5/5,exit0; full managed suite575/575,0fail/skip,exit0,15s.
+Full command: dotnet test ./clients/windows/Talenro.Demo.Tests/Talenro.Demo.Tests.csproj
+--no-restore --logger 'console;verbosity=quiet'. Session95326 completed normally.
+No App/helper build, guardian/App launch, native gateway execution or security
+setting change. Exact identity and290/300/360s remain; native/live still unverified.
+One Minor remains deferred: distinct acceptor/returned-resource fixtures. Prior
+native-ownership/responsiveness/pipe/App/live non-judgments remain future gates.
+Preserve existing worktree and multi-stage ledger: C/D are still unapproved.
+The historical unfinished status below describes e9c13322, not this final fix.
+
 Explicit user approval covers the four deferred B items only. Basef3a4ba21,
 existing codex/c12-b01-task9-coordinator worktree, clean at start. No App/helper
 build/restore, native gateway invocation, guardian/App launch, install or security

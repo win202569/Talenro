@@ -32,6 +32,16 @@ public sealed class PipeLease:IDisposable
 // No background native worker, timer or default gateway is constructed here.
 internal static class BoundedPort
 {
+    // Only this owner cancels the source. Every caller joins the SAME invocation,
+    // not a later CancelAsync call which may return before prior callbacks retire.
+    private sealed class CancellationOwner:IDisposable
+    {
+        private readonly object gate=new();
+        internal readonly CancellationTokenSource Source=new();
+        private Task<bool>? cancellation;
+        internal Task<bool> Request() { lock(gate)return cancellation??=Cancel(Source); }
+        public void Dispose()=>Source.Dispose();
+    }
     internal static long? Now(IGuardianClock clock,long deadline,bool inclusiveHandshake=false)
     {
         var r=clock.ElapsedMs();
@@ -42,7 +52,8 @@ internal static class BoundedPort
         IGuardianClock clock,IDeadlineWaiter waiter,long deadline,CancellationToken ct,Func<T,Task>? discard=null,bool inclusiveHandshake=false) where T:class
     {
         if(ct.IsCancellationRequested || Now(clock,deadline,inclusiveHandshake) is null) return new(AdapterStatus.TimedOut,null,"PortDeadline");
-        var operationCancel=CancellationTokenSource.CreateLinkedTokenSource(ct); var waitCancel=new CancellationTokenSource();
+        var cancellationOwner=new CancellationOwner();
+        var operationCancel=cancellationOwner.Source; var waitCancel=new CancellationTokenSource();
         Task<T>? operation=null;
         Task? timeout=null;
         bool delivered=false;
@@ -50,6 +61,7 @@ internal static class BoundedPort
         AdapterResult<T> Report(AdapterStatus status,T? value,string error)=>new(status,value,error){Settlement=settlement.Task};
         try
         {
+            using var forwardCancellation=ct.Register(()=>{_=cancellationOwner.Request();});
             var cancelled=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using var registration=ct.Register(()=>cancelled.TrySetResult());
             // Millisecond observations: first invalid value for inclusive handshake is deadline+1.
@@ -59,9 +71,11 @@ internal static class BoundedPort
             if(ct.IsCancellationRequested || timeout.IsCompleted || Now(clock,deadline,inclusiveHandshake) is null)
                 return Report(timeout.IsFaulted?AdapterStatus.Failed:AdapterStatus.TimedOut,null,"PortStartBlocked");
             operationCancel.Token.ThrowIfCancellationRequested();
+            ct.ThrowIfCancellationRequested();
             operation=action(operationCancel.Token);
             var winner=await Task.WhenAny(operation,timeout,cancelled.Task).ConfigureAwait(false);
-            if(winner==operation && !ct.IsCancellationRequested && Now(clock,deadline,inclusiveHandshake) is not null)
+            if(winner==operation && Now(clock,deadline,inclusiveHandshake) is not null &&
+                !ct.IsCancellationRequested && !timeout.IsCompleted)
             {
                 var value=await operation.ConfigureAwait(false);
                 delivered=value is not null;
@@ -72,17 +86,17 @@ internal static class BoundedPort
         catch { return Report(AdapterStatus.Failed,null,"PortFailed"); }
         finally
         {
-            _=Settle(operationCancel,waitCancel,operation,timeout,delivered,discard,settlement,clock);
+            _=Settle(cancellationOwner,waitCancel,operation,timeout,delivered,discard,settlement,clock);
         }
     }
     private static async Task<bool> Cancel(CancellationTokenSource cancel)
     { try { await cancel.CancelAsync().ConfigureAwait(false); return true; } catch { return false; } }
-    private static async Task Settle<T>(CancellationTokenSource operationCancel,CancellationTokenSource waitCancel,
+    private static async Task Settle<T>(CancellationOwner operationCancel,CancellationTokenSource waitCancel,
         Task<T>? operation,Task? timeout,bool delivered,Func<T,Task>? discard,TaskCompletionSource<PortSettlement> completion,IGuardianClock clock)
     {
         // Cancellation acknowledgment is not task completion. Keep resources until actual
         // completion and expose pending settlement if either operation/waiter never ends.
-        var cancelOperation=Cancel(operationCancel); var cancelWait=Cancel(waitCancel);
+        var cancelOperation=operationCancel.Request(); var cancelWait=Cancel(waitCancel);
         bool operationEnded=false,waiterEnded=false,cleanup=true; string error="";
         try
         {
@@ -90,13 +104,16 @@ internal static class BoundedPort
             try { if(operation is not null)value=await operation.ConfigureAwait(false); }
             catch { error="OperationFailed"; }
             operationEnded=true;
+            // A returned resource can still be used by its cancellation callback.
+            // Do not discard it until that callback has actually retired.
+            var operationCancellationEnded=await cancelOperation.ConfigureAwait(false);
             if(!delivered && value is not null && discard is not null)
             { try { await discard(value).ConfigureAwait(false); } catch { cleanup=false; error="CleanupFailed"; } }
             try { if(timeout is not null)await timeout.ConfigureAwait(false); }
             catch(OperationCanceledException) { }
             catch { error="WaiterFailed"; }
             waiterEnded=true;
-            var cancellationEnded=await cancelOperation.ConfigureAwait(false) & await cancelWait.ConfigureAwait(false);
+            var cancellationEnded=operationCancellationEnded & await cancelWait.ConfigureAwait(false);
             if(!cancellationEnded)error="CancellationFailed";
             var observed=clock.ElapsedMs();
             long? completed=observed.Status==AdapterStatus.Success && observed.Value?.Value is >=0?observed.Value.Value:null;

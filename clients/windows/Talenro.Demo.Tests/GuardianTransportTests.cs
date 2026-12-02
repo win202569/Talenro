@@ -197,15 +197,15 @@ public class GuardianTransportTests
         using var caller=new CancellationTokenSource(); using var release=new ManualResetEventSlim();
         var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var time=new Time(); var p=new Pipe{PendingAccept=new(TaskCreationOptions.RunContinuationsAsynchronously)};
-        p.OnAcceptToken=token=>token.Register(()=>{entered.TrySetResult();release.Wait();});
+        p.OnAcceptToken=token=>token.Register(()=>{entered.TrySetResult(); if(!release.Wait(TimeSpan.FromSeconds(5)))throw new TimeoutException("Test callback release missing");});
         var port=Port(p,time); var pending=port.AcceptOnceAsync(10000,caller.Token).AsTask();
         Task cancellation=Task.CompletedTask;
         if(callerCancellation)cancellation=Task.Run(()=>caller.Cancel());else time.Advance(10001);
-        await entered.Task;
         AdapterResult<PipeLease>? result=null;
         try
         {
-            p.PendingAccept.SetResult(p); result=await pending;
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            p.PendingAccept.SetResult(p); result=await pending.WaitAsync(TimeSpan.FromSeconds(5));
             // Complete waiter and operation; only the held cancellation callback remains.
             time.Advance(360000);
             Assert.Null(result.Value); Assert.NotNull(result.Settlement);

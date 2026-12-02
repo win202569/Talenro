@@ -1,5 +1,18 @@
 # Recover the project on a new computer
 
+LATEST2026-12-02 — BATCH B FOLLOW-UP REVIEW FIX PASS COMPLETE:
+Read [final follow-up disposition](../roadmap/2026-12-02-guardian-b-followup.md).
+The previously stalled session83641 was terminated with explicit user approval,
+fresh process identity checks and verified exit. Do not act on its historical PIDs.
+Four Important findings fixed in the existing one-pass repair;5 focused cases
+RED->GREEN, full575/575 pass,0fail/skip,exit0 (session95326), no second review.
+CancellationOwner joins one actual cancellation task; late cleanup follows callback
+retirement. Test tickets bind issuer. Handoff rechecks cancellation/waiter after clock.
+New synthetic blocking waits fail/release within5s; runtime290/300/360s unchanged.
+One minor deferred: separate acceptor/resource fixtures. Native behavior, gateway
+responsiveness and live acceptance remain unverified. No App/helper build or launch,
+guardian run or security changes. Continue from development branch; C/D need approval.
+
 LATEST2026-12-02 — BATCH B FOLLOW-UP, UNFINISHED REVIEW FIX PASS:
 Read [follow-up record](../roadmap/2026-12-02-guardian-b-followup.md).
 Source8bbd7900; scoped161/full570 pass,0fail/skip,exit0. Four earlier coverage

@@ -7,20 +7,20 @@ public class GuardianHandleGenerationTests
     // A test-only recipient table. Numeric values can be reused; ownership cannot.
     private sealed class Table:IAdoptionGateway
     {
-        private sealed record Ticket(ulong Value,long Generation,ProcessIdentity Identity);
+        private sealed record Ticket(Table Issuer,ulong Value,long Generation,ProcessIdentity Identity);
         private sealed class Entry(long generation,GuardianPeerIdentityTests.Resource resource,ProcessIdentity identity)
         { public long Generation=generation; public GuardianPeerIdentityTests.Resource Resource=resource; public ProcessIdentity Identity=identity; public bool Claimed; }
         private readonly Dictionary<ulong,Entry> entries=[];
         private long generation;
         public int Adoptions;
         public object Issue(ulong value,GuardianPeerIdentityTests.Resource resource,ProcessIdentity identity)
-        { var entry=new Entry(++generation,resource,identity); entries.Add(value,entry); return new Ticket(value,entry.Generation,identity); }
+        { var entry=new Entry(++generation,resource,identity); entries.Add(value,entry); return new Ticket(this,value,entry.Generation,identity); }
         public void Replace(ulong value,GuardianPeerIdentityTests.Resource resource,ProcessIdentity identity)
         { entries[value].Resource.Dispose(); entries[value]=new(++generation,resource,identity); }
         public AdapterResult<ProcessLease> AdoptOriginal(ulong value,object assignment,ProcessIdentity expected)
         {
             Adoptions++;
-            if(assignment is not Ticket t || t.Value!=value || !entries.TryGetValue(value,out var entry) ||
+            if(assignment is not Ticket t || !ReferenceEquals(t.Issuer,this) || t.Value!=value || !entries.TryGetValue(value,out var entry) ||
                 entry.Generation!=t.Generation || entry.Claimed || t.Identity!=expected || entry.Identity!=expected)
                 return new(AdapterStatus.Rejected,null,"AssignmentMismatch");
             entry.Claimed=true;
