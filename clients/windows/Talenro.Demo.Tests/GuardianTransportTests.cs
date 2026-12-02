@@ -26,10 +26,11 @@ public class GuardianTransportTests
         public int? WriteCount;
         public bool NullAccept;
         public Action? OnAccept;
+        public Action<CancellationToken>? OnAcceptToken;
         public bool ThrowOnDispose;
         public ReadOnlyMemory<byte> PendingBuffer;
         public ValueTask<IPipeResource> AcceptAsync(PipeConfiguration config,CancellationToken ct)
-        { Accepts++; OnAccept?.Invoke(); return PendingAccept is not null?new(PendingAccept.Task):ValueTask.FromResult<IPipeResource>(NullAccept?null!:this); }
+        { Accepts++; OnAccept?.Invoke(); OnAcceptToken?.Invoke(ct); return PendingAccept is not null?new(PendingAccept.Task):ValueTask.FromResult<IPipeResource>(NullAccept?null!:this); }
         public ValueTask<int> ReadAsync(Memory<byte> dst,CancellationToken ct)
         { Reads++; int n=Math.Min(Math.Min(Chunk,dst.Length),Input.Length-Position); Input.AsMemory(Position,n).CopyTo(dst);Position+=n;return ValueTask.FromResult(n); }
         public ValueTask<int> WriteAsync(ReadOnlyMemory<byte> src,CancellationToken ct)
@@ -189,6 +190,46 @@ public class GuardianTransportTests
         Assert.Equal(360000,settled.CompletedMs); Assert.False(settled.WithinObservationCap);
         Assert.Null((await port.AcceptOnceAsync(10000,default)).Value); Assert.Equal(1,p.Accepts);
         Assert.Equal(AdapterStatus.Unknown,result.Status);
+    }
+    [Theory][InlineData(false)][InlineData(true)]
+    public async Task CancellationCallbackRetiresBeforeSettlementAndLateRelease(bool callerCancellation)
+    {
+        using var caller=new CancellationTokenSource(); using var release=new ManualResetEventSlim();
+        var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var time=new Time(); var p=new Pipe{PendingAccept=new(TaskCreationOptions.RunContinuationsAsynchronously)};
+        p.OnAcceptToken=token=>token.Register(()=>{entered.TrySetResult();release.Wait();});
+        var port=Port(p,time); var pending=port.AcceptOnceAsync(10000,caller.Token).AsTask();
+        Task cancellation=Task.CompletedTask;
+        if(callerCancellation)cancellation=Task.Run(()=>caller.Cancel());else time.Advance(10001);
+        await entered.Task;
+        AdapterResult<PipeLease>? result=null;
+        try
+        {
+            p.PendingAccept.SetResult(p); result=await pending;
+            // Complete waiter and operation; only the held cancellation callback remains.
+            time.Advance(360000);
+            Assert.Null(result.Value); Assert.NotNull(result.Settlement);
+            Assert.False(result.Settlement.IsCompleted); Assert.Equal(0,p.Disposals);
+        }
+        finally { release.Set(); await cancellation; }
+        result ??=await pending;
+        var settled=await result.Settlement!;
+        Assert.True(settled.AllSettled); Assert.False(settled.WithinObservationCap);
+        Assert.Equal(1,p.Disposals); Assert.Null((await port.AcceptOnceAsync(10000,default)).Value);
+    }
+    [Theory][InlineData(false)][InlineData(true)]
+    public async Task HandoffRejectsWaiterFaultAndCancellationInFinalClockRead(bool cancelAtRead)
+    {
+        using var cancel=new CancellationTokenSource(); var time=new Time(); var waiter=new HeldWaiter(); var p=new Pipe();
+        if(cancelAtRead)
+        { int reads=0; time.OnRead=()=>{if(++reads==3)cancel.Cancel();}; }
+        else p.OnAccept=()=>waiter.Completion.SetException(new InvalidOperationException());
+        var port=new LocalPipe(p,Config,GuardianPeerIdentityTests.Policy,time,waiter);
+        var result=await port.AcceptOnceAsync(10000,cancel.Token);
+        waiter.Completion.TrySetResult();
+        try { Assert.Null(result.Value); Assert.NotEqual(AdapterStatus.Success,result.Status); }
+        finally { result.Value?.Dispose(); }
+        await result.Settlement!; Assert.Equal(1,p.Disposals);
     }
     private sealed class FaultedWaiter:IDeadlineWaiter
     { public Task WaitUntilAsync(long deadline,CancellationToken ct)=>Task.FromException(new InvalidOperationException("private-waiter-error")); }

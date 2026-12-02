@@ -1,5 +1,22 @@
 # Recover the project on a new computer
 
+LATEST2026-12-02 — BATCH B FOLLOW-UP, UNFINISHED REVIEW FIX PASS:
+Read [follow-up record](../roadmap/2026-12-02-guardian-b-followup.md).
+Source8bbd7900; scoped161/full570 pass,0fail/skip,exit0. Four earlier coverage
+items now have dedicated mock cases. Review found four Important issues; not fixed.
+Five new regressions were added; focused session83641 has not returned. Only the
+foreign genuine ticket failure is confirmed.570pass applies to8bbd7900 ONLY.
+Do not rerun alongside that session. Reconcile original processes with fresh
+identity checks and explicit stop approval; no force kill or timeout increase has
+been performed. Then complete one RED/GREEN fix pass and full managed verification.
+One deferred minor: distinct acceptor/resource fakes. No second review required.
+Settlement is optional per-operation retirement evidence, not successful effect,
+live lease release, durable receipt, exit or native acceptance. Missing/pending
+settlement proves nothing; WithinObservationCap also requires observed time<360000.
+Native gateways/waiters must return promptly to first suspension; no forced
+interruption is promised. Generation table is a test model, not OS ownership proof.
+No App/helper build or guardian/App launch. C/D still require authorization.
+
 LATEST2026-12-02 — BATCH B SOURCE/MOCK AND REVIEW FIX PASS COMPLETE:
 Read [batch B record](../roadmap/2026-12-02-guardian-phase2-batch-b.md).
 Base4e12de6e; reviewed source checkpoint4ba838fa. Baseline497; final scoped139,

@@ -48,6 +48,17 @@ public class GuardianHandleGenerationTests
         Assert.Null(adapter.AdoptOnce(42).Value); Assert.Equal(1,table.Adoptions);
         result.Value!.Dispose(); result.Value.Dispose(); Assert.Equal(1,original.Disposals);
     }
+    [Fact] public void ForeignGenuineTicketCannotAdoptCollidingRecipientEntry()
+    {
+        var a=new Table(); var b=new Table(); var identity=GuardianPeerIdentityTests.App;
+        var ra=new GuardianPeerIdentityTests.Resource(GuardianPeerIdentityTests.Facts(identity));
+        var rb=new GuardianPeerIdentityTests.Resource(GuardianPeerIdentityTests.Facts(identity));
+        var ta=a.Issue(42,ra,identity); var tb=b.Issue(42,rb,identity);
+        var foreign=new HandleAdoption(b,GuardianPeerIdentityTests.Policy,ta,identity).AdoptOnce(42);
+        Assert.Null(foreign.Value); Assert.Equal(0,ra.Disposals); Assert.Equal(0,rb.Disposals);
+        using var own=new HandleAdoption(b,GuardianPeerIdentityTests.Policy,tb,identity).AdoptOnce(42).Value;
+        Assert.NotNull(own);
+    }
     [Theory][InlineData(false)][InlineData(true)]
     public void ReusedNumberNeverDisposesReplacementGeneration(bool adoptedBeforeReuse)
     {

@@ -61,4 +61,31 @@ after output truncation; no repeat run. Independent review pending.
 - Preserve branch/worktree and checkpoint push only, not merge/PR/cleanup. Later
   stages must use the development branch and separately obtain authorization.
 
-Independent review pending; do not yet treat this checkpoint as final handoff.
+## Independent review and unfinished fix pass
+
+Read-only review of f3a4ba21..8bbd7900 found four Important issues:
+1. Repeated CancelAsync on a linked source does not necessarily join an already
+   running caller-triggered cancellation callback; settlement can be premature.
+2. Late accept disposal precedes cancellation callback retirement.
+3. Generation-model tickets do not bind their issuing table/exact entry.
+4. Handoff can miss waiter failure or cancellation during the final clock read.
+All four accepted for one regression-driven fix pass, not yet fixed.
+Minor deferred: separate acceptor and returned resource fixtures to independently
+observe which object is disposed.
+Declined-to-judge ruling: native handle ownership, gateway responsiveness, real
+pipe cancellation, App/helper behavior and live acceptance remain unverified;
+source/mock claims only. Cost of assuming otherwise: unsafe ownership or missed
+deadlines. Later stages require separate approval and native evidence.
+
+Five regression cases added. Original focused test session83641 has not returned;
+only ForeignGenuineTicketCannotAdoptCollidingRecipientEntry failure is confirmed.
+No complete new test count or exit code;570/570 applies ONLY to8bbd7900, not this
+unfinished regression checkpoint. No implementation fix or re-review performed.
+Read-only CIM confirms original test parent6212, vstest19072, testhost12708 at the
+time of observation (2026-12-02); never reuse these PIDs without fresh identity
+verification. No retry, timeout increase, dump or forced termination.
+Resume by reconciling/ending that exact session with explicit approval before
+rerunning. Investigate controlled callback-test coordination; do not assume the
+unreturned run proves a particular production deadlock. Then finish RED/GREEN for
+all four findings and full managed suite; no second independent review.
+Save as unfinished development checkpoint only, never acceptance/main merge.
