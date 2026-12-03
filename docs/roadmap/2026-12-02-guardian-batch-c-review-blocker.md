@@ -1,5 +1,11 @@
 # Batch C independent source review — contract revision required
 
+Update2026-12-03: user approved design work and selected approach1 (retain existing
+orchestration). [Formal revision design](../superpowers/specs/2026-12-03-guardian-batch-c-contract-revision-design.md)
+is prepared for approval after a read-only builder check. No source fixes or tests
+this turn; every finding below remains open. Design approval and a revised
+implementation checklist precede any repair. No App/helper/guardian launch/build.
+
 Date2026-12-02. Review range `39dd732c..f7c52b03`, branch
 `codex/c12-b01-task9-coordinator`. This is an UNFINISHED development checkpoint.
 The reviewer was read-only and did not rerun tests or call native gateways.

@@ -1,5 +1,17 @@
 # Recover the project on a new computer
 
+LATEST2026-12-03 — BATCH C APPROACH1 DESIGN PREPARED, AWAITING DESIGN APPROVAL:
+Read [contract revision design](../superpowers/specs/2026-12-03-guardian-batch-c-contract-revision-design.md).
+User selected retaining PowerShell orchestration with unified managed contracts.
+Design-only builder check resolved remote retirement provenance via retained
+original producer exit plus validated resource/flush and collector-retirement
+evidence. Exit is quiescence, not successful effects/cleanup/durability. No native
+feasibility or repaired-source review claim. All eight source findings stay open.
+Only documentation changed; no tests/source changes/App or helper build/restore,
+guardian/App launch, live pins or security changes. Exact checks and290/300/360s
+unchanged. Await design approval, then revise implementation/test checklist; do not
+resume source repair automatically. Historical592/30 counts are not new results.
+
 LATEST2026-12-02 — BATCH C UNACCEPTED SOURCE CHECKPOINT, CONTRACT REVISION BLOCKED:
 Read [C review/blocker](../roadmap/2026-12-02-guardian-batch-c-review-blocker.md)
 and [implementation evidence](../roadmap/2026-12-02-guardian-phase2-batch-c.md).
