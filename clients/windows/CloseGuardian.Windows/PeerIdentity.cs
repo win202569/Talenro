@@ -32,8 +32,10 @@ public sealed class ProcessLease : IDisposable
 }
 public sealed class VerifiedPeer
 {
-    internal VerifiedPeer(ProcessIdentity identity,IdentityEvidence evidence,PeerRole role)
-    { Identity=identity; Evidence=evidence; Role=role; }
+    private readonly PipeLease? connected;private readonly ProcessLease? retained;
+    internal VerifiedPeer(ProcessIdentity identity,IdentityEvidence evidence,PeerRole role,PipeLease? connected=null,ProcessLease? retained=null)
+    { Identity=identity; Evidence=evidence; Role=role;this.connected=connected;this.retained=retained; }
+    internal bool Connects(PipeLease pipe,ProcessLease process)=>ReferenceEquals(connected,pipe)&&ReferenceEquals(retained,process)&&!process.Closed&&!pipe.IsClosed;
     public ProcessIdentity Identity { get; }
     public IdentityEvidence Evidence { get; }
     public PeerRole Role { get; }
@@ -61,7 +63,7 @@ public sealed class PeerIdentity(PeerPolicy policy,IPeerProbe? probe=null,IGuard
             using var pipeHold=connected.Hold(); using var processHold=retained.Hold();
             var facts=await probe.QueryAsync(connected.Resource,retained.Resource,token).ConfigureAwait(false);
             if(!Valid(policy,facts,expected))throw new InvalidOperationException();
-            return new VerifiedPeer(expected,facts.Identity,role);
+            return new VerifiedPeer(expected,facts.Identity,role,connected,retained);
         },clock,waiter,deadlineMs,ct);
     }
     internal static bool RetainedIdentity(ProcessIdentity expected,IdentityEvidence? e)=>

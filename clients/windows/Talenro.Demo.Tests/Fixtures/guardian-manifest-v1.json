@@ -1,0 +1,34 @@
+{
+  "Schema": 1,
+  "Mode": "SyntheticOnly",
+  "SourceCommit": "1111111111111111111111111111111111111111",
+  "Sources": {"fixture-source.cs":"2222222222222222222222222222222222222222222222222222222222222222"},
+  "Launcher": {
+    "CommandName":"Microsoft.PowerShell.Management\\Start-Process", "CommandType":"Cmdlet",
+    "ImplementingType":"Microsoft.PowerShell.Commands.StartProcessCommand", "PowerShellVersion":"7.6.9",
+    "Edition":"Core", "AssemblyName":"Microsoft.PowerShell.Commands.Management.dll",
+    "AssemblyVersion":"7.6.0.500", "FileVersion":"7.6.9.500",
+    "Sha256":"5555555555555555555555555555555555555555555555555555555555555555"
+  },
+  "HelperProfile":"mock-framework-dependent-v1",
+  "HelperArtifacts": {
+    "Talenro.CloseGuardian.exe":"3333333333333333333333333333333333333333333333333333333333333333",
+    "Talenro.CloseGuardian.dll":"3333333333333333333333333333333333333333333333333333333333333333",
+    "Talenro.CloseGuardian.deps.json":"3333333333333333333333333333333333333333333333333333333333333333",
+    "Talenro.CloseGuardian.runtimeconfig.json":"3333333333333333333333333333333333333333333333333333333333333333"
+  },
+  "AppArtifacts": {
+    "Talenro.Demo.App.exe":"4444444444444444444444444444444444444444444444444444444444444444",
+    "Talenro.Demo.App.dll":"4444444444444444444444444444444444444444444444444444444444444444",
+    "Talenro.Demo.Core.dll":"4444444444444444444444444444444444444444444444444444444444444444",
+    "Views/AccountPage.xbf":"4444444444444444444444444444444444444444444444444444444444444444",
+    "Talenro.Demo.App.deps.json":"4444444444444444444444444444444444444444444444444444444444444444",
+    "Talenro.Demo.App.runtimeconfig.json":"4444444444444444444444444444444444444444444444444444444444444444"
+  },
+  "CandidateRoot":"C:\\fixture\\app", "HelperRoot":"C:\\fixture\\helper", "ReceiptRoot":"C:\\fixture\\receipts",
+  "AppCommand":"\"C:\\fixture\\app\\Talenro.Demo.App.exe\" ",
+  "HelperCommand":"\"C:\\fixture\\helper\\Talenro.CloseGuardian.exe\" ",
+  "UserSid":"S-1-5-21-1-2-3-1001", "SessionId":1,
+  "ReadyMs":10000, "BoundMs":10000, "ClaimMs":290000, "RequestMs":300000,
+  "ObservationMs":360000, "PhoneMs":60000, "PromptMs":210000, "WaitMs":2000
+}

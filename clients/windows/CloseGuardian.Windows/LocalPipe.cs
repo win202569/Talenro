@@ -16,6 +16,7 @@ public sealed class PipeLease:IDisposable
     private readonly TaskCompletionSource settled=new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int users;
     private bool closed;
+    internal bool IsClosed {get {lock(gate)return closed;}}
     internal PipeLease(IPipeResource resource) { Resource=resource??throw new ArgumentNullException(nameof(resource)); }
     internal IPipeResource Resource { get; }
     public Task Settled=>settled.Task;

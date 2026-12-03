@@ -12,6 +12,9 @@ public sealed class GuardianHandshake : IDisposable
     private int step;
     private long last=-1;
     private bool failed;
+    private GuardianSessionBinding? binding;
+    internal void AttachBinding(GuardianSessionBinding value){lock(gate){if(binding is not null||failed||policy!=value.Policy||!GuardianValidation.SameIdentity(guardian,value.Guardian)||!GuardianValidation.SameIdentity(app,value.App))throw new GuardianProtocolException();binding=value;}}
+    internal bool MatchesBinding(GuardianSessionBinding value){lock(gate)return !failed&&value.Active&&ReferenceEquals(value,binding);}
     private byte[]? prepared;
     private long preparedAt;
     private static readonly FrameKind[] Kinds=[FrameKind.Hello,FrameKind.Challenge,FrameKind.Proof,FrameKind.Bound,FrameKind.Bound];
@@ -104,6 +107,10 @@ public sealed class GuardianControlSession : IDisposable
     private ulong nextCoordinator=1,nextGuardian=1;
     private long last=-1;
     private bool failed,launched,adopted,armed;
+    private GuardianSessionBinding? binding;
+    internal bool AttachBinding(GuardianSessionBinding value)
+    {lock(gate){if(failed||binding is not null||!launched||stage!=1||value.Policy.RunId!=readyPolicy.RunId||value.Policy.Digest!=readyPolicy.Digest||value.Policy.Frequency!=readyPolicy.Frequency||!GuardianValidation.SameIdentity(value.Guardian,guardian))return false;binding=value;return true;}}
+    internal bool MatchesBinding(GuardianSessionBinding value){lock(gate)return !failed&&value.Active&&ReferenceEquals(value,binding);}
     private byte[]? pendingSend;
     private long preparedAt;
     public GuardianControlSession(PeerRole role,GuardianPolicy readyPolicy,ProcessIdentity coordinator,
@@ -148,6 +155,7 @@ public sealed class GuardianControlSession : IDisposable
                     frame.Policy.Digest!=readyPolicy.Digest || frame.Policy.Frequency!=readyPolicy.Frequency ||
                     frame.Sequence!=(role==PeerRole.Coordinator?nextCoordinator:nextGuardian)) return Denied();
                 var assignment=stage==1 && frame.Kind==FrameKind.AssignTarget;
+                if(binding is not null&&(!binding.Active||frame.Policy!=binding.Policy||!GuardianValidation.SameIdentity(frame.App,binding.App)))return Denied();
                 if(elapsedMs<0 || (!assignment && elapsedMs<last)) return Denied();
                 if(elapsedMs>=360000 || (stage<4 && !armed && elapsedMs>10000)) return Denied(AdapterStatus.TimedOut);
                 if(stage>=2 && (frame.Policy!=assignedPolicy || app is null || !GuardianValidation.SameIdentity(frame.App,app)))
