@@ -1,9 +1,11 @@
-# Batch C narrow contract revision — design for approval
+# Batch C narrow contract revision — approved design
 
 Date: 2026-12-03. User selected approach 1: retain PowerShell orchestration,
-add unified invocation, operation-lifetime and evidence contracts. **DESIGN ONLY;
-this document is not yet approved.** No source changes, tests, App/helper restore
-or build, guardian/App launch, native calls, live pins or security changes.
+add unified invocation, operation-lifetime and evidence contracts. **User approved
+this design2026-12-03 and requested implementation/test planning only.** See the
+[revised checklist](../plans/2026-12-03-guardian-batch-c-revision-checklist.md).
+No source changes, tests, App/helper restore or build, guardian/App launch, native
+calls, live pins or security changes follow from this approval.
 
 Source checkpoint: `f7c52b03`; recovery checkpoint: `002efb9e`, existing branch
 `codex/c12-b01-task9-coordinator`. Historical592 managed tests and30 mock assertions
@@ -20,7 +22,7 @@ Authorities: [cooperative close design](2026-11-16-windows-cooperative-close-gua
 [phase2 contracts](../plans/2026-11-16-windows-guardian-phase2-adapter-contracts.md),
 [C checklist](../plans/2026-12-02-guardian-batch-c-checklist.md),
 [eight blocking findings](../../roadmap/2026-12-02-guardian-batch-c-review-blocker.md).
-If approved, this replaces the incomplete local C orchestration contracts only;
+This approved design replaces the incomplete local C orchestration contracts only;
 it does not replace wire v1/v2, process rights, deadlines or native acceptance gates.
 
 ## 1. Intent and approaches
@@ -348,7 +350,8 @@ Author proposals for user review: staged immutable local bindings rather than
 mutable tuple updates; registration-before-submission with separate retirement;
 cleanup-only quarantine beyond observation cap; scope-owned input revocation;
 separate producer final write from evidence sealing; synthetic-only manifest for C.
-These are not claimed as previously approved implementation decisions.
+These author proposals were included in the user's design approval; they are not
+authorization to implement or run them.
 
 Builder may select names/file layout/queue implementation and exact typed signatures
 within these rules, preserving thirteen responsibilities and no new launch owner.
@@ -357,7 +360,7 @@ operation ownership matrix, producer-seal validators and precise test cases befo
 source execution. Native feasibility of the chosen acquisition mechanism remains
 a later explicit gate; approval here cannot authorize a new wire schema or native gateway.
 
-Next: user reviews/approves this design, then prepare revised implementation/test
-checklist. Implementation and simulated test execution require their next explicit
+Next: review/confirm revised implementation/test checklist. Implementation and
+simulated test execution require their next explicit
 approval. App/helper build, guardian run and App launch remain forbidden throughout
 this design turn. Commit/push documentation only to existing dev branch for recovery.

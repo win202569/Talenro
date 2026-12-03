@@ -1,5 +1,16 @@
 # Recover the project on a new computer
 
+LATEST2026-12-03 — REVISION DESIGN APPROVED, EXECUTION CHECKLIST AWAITS CONFIRMATION:
+Read [R1–R6 checklist](../superpowers/plans/2026-12-03-guardian-batch-c-revision-checklist.md).
+User approved the contract design, not implementation or test execution. R1 binding,
+R2 independent retirement, R3 timer/ACK, R4 provenance/exit, R5 PowerShell/input,
+R6 existing-review repair closure and portable handoff. Current-session execution
+method retained; no automatic second source review. Full old review findings remain
+open until demonstrated RED/GREEN repairs;592/30 are historical, not rerun here.
+Planning changed documentation only. No source/tests/App/helper build/restore,
+guardian/App/native run or pin/security changes. Confirm checklist and obtain
+explicit source/mock task-range approval. Exact checks and290/300/360s unchanged.
+
 LATEST2026-12-03 — BATCH C APPROACH1 DESIGN PREPARED, AWAITING DESIGN APPROVAL:
 Read [contract revision design](../superpowers/specs/2026-12-03-guardian-batch-c-contract-revision-design.md).
 User selected retaining PowerShell orchestration with unified managed contracts.
