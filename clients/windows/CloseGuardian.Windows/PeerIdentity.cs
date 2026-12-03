@@ -50,11 +50,16 @@ public interface IPeerIdentity
     ValueTask<AdapterResult<VerifiedPeer>> VerifyAsync(PipeLease connected,ProcessLease retained,
         ProcessIdentity expected,PeerRole role,long deadlineMs,CancellationToken ct);
 }
-public sealed class PeerIdentity(PeerPolicy policy,IPeerProbe? probe=null,IGuardianClock? clock=null,IDeadlineWaiter? waiter=null):IPeerIdentity
+public sealed class PeerIdentity(PeerPolicy policy,IPeerProbe? probe=null,IGuardianClock? clock=null,IDeadlineWaiter? waiter=null):IPeerIdentity,IRegisteredPeerIdentity
 {
     private int queried;
-    public async ValueTask<AdapterResult<VerifiedPeer>> VerifyAsync(PipeLease connected,ProcessLease retained,
-        ProcessIdentity expected,PeerRole role,long deadlineMs,CancellationToken ct)
+    public ValueTask<AdapterResult<VerifiedPeer>> VerifyAsync(PipeLease connected,ProcessLease retained,
+        ProcessIdentity expected,PeerRole role,long deadlineMs,CancellationToken ct)=>VerifyCore(connected,retained,expected,role,deadlineMs,ct,null);
+    public ValueTask<AdapterResult<VerifiedPeer>> VerifyRegisteredAsync(PipeLease connected,ProcessLease retained,
+        ProcessIdentity expected,PeerRole role,long deadlineMs,OperationContext owner)
+    {owner.RequireResources(connected,retained);return VerifyCore(connected,retained,expected,role,Math.Min(deadlineMs,owner.DeadlineMs),owner.CancellationToken,owner);}
+    private async ValueTask<AdapterResult<VerifiedPeer>> VerifyCore(PipeLease connected,ProcessLease retained,
+        ProcessIdentity expected,PeerRole role,long deadlineMs,CancellationToken ct,OperationContext? owner)
     {
         if(Interlocked.Exchange(ref queried,1)!=0 || probe is null || clock is null || waiter is null ||
             !Enum.IsDefined(role) || !GuardianValidation.SameIdentity(retained.Identity,expected))
@@ -64,7 +69,7 @@ public sealed class PeerIdentity(PeerPolicy policy,IPeerProbe? probe=null,IGuard
             var facts=await probe.QueryAsync(connected.Resource,retained.Resource,token).ConfigureAwait(false);
             if(!Valid(policy,facts,expected))throw new InvalidOperationException();
             return new VerifiedPeer(expected,facts.Identity,role,connected,retained);
-        },clock,waiter,deadlineMs,ct);
+        },clock,waiter,deadlineMs,ct,owner:owner);
     }
     internal static bool RetainedIdentity(ProcessIdentity expected,IdentityEvidence? e)=>
         GuardianValidation.Identity(expected) && e is not null && e.NativeSucceeded && e.CimSucceeded &&

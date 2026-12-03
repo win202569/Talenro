@@ -9,6 +9,7 @@
     <Compile Include="../CloseGuardian.Shared/GuardianManifest.cs" Link="Guardian/GuardianManifest.cs" />
     <Compile Include="../CloseGuardian.Shared/GuardianInvocation.cs" Link="Guardian/GuardianInvocation.cs" />
     <Compile Include="../CloseGuardian.Shared/GuardianSessionBinding.cs" Link="Guardian/GuardianSessionBinding.cs" />
+    <Compile Include="../CloseGuardian.Shared/GuardianOperations.cs" Link="Guardian/GuardianOperations.cs" />
     <Compile Include="../CloseGuardian.Shared/GuardianEffectRunner.cs" Link="Guardian/GuardianEffectRunner.cs" />
     <Compile Include="../CloseGuardian.Shared/GuardianCoordinator.cs" Link="Guardian/GuardianCoordinator.cs" />
     <Compile Include="../Talenro.CloseGuardian/GuardianHost.cs" Link="Guardian/GuardianHost.cs" />

@@ -16,6 +16,16 @@ public class GuardianReceiptTests
         new(GuardianPeerIdentityTests.App,GuardianHandshakeTests.Evidence(GuardianPeerIdentityTests.App),Policy.T0Ticks,Policy.Frequency,
             null,null,null,Manifest,null,false));
     private static GuardianReceipts Sink(Writer w,GuardianTransportTests.Time t)=>new(Policy,GuardianPeerIdentityTests.App,w.Owner.Producer,Manifest,w,t,t);
+    [Fact] public async Task RegisteredFlushCannotRetireBeforeWriterCompletes()
+    {
+        var writer=new Writer{Pending=new(TaskCreationOptions.RunContinuationsAsynchronously)};var time=new GuardianTransportTests.Time();
+        var registry=new OperationRegistry(new object(),time);int released=0;var owned=registry.OwnLifetime(writer,()=>released++);
+        var op=registry.Register<ReceiptStamp>(OperationKind.Evidence,registry.Use(owned),360000).Submit(async ctx=>await Sink(writer,time).AppendRegisteredAsync(Context,360000,ctx));
+        try{time.Advance(360000);await op.Result.WaitAsync(TimeSpan.FromSeconds(5));Assert.False(op.Retired.IsCompleted);
+            Assert.False(registry.RetireAsync().IsCompleted);Assert.Equal(0,released);}
+        finally{writer.Pending.TrySetResult();await registry.RetireAsync().WaitAsync(TimeSpan.FromSeconds(5));}
+        Assert.Equal(1,released);Assert.False((await op.Retired).WithinObservationCap);
+    }
     [Fact] public async Task AppendAcknowledgesOnlyValidatedFlushedRows()
     {
         var w=new Writer(); var t=new GuardianTransportTests.Time(); var sink=Sink(w,t);

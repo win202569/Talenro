@@ -5,6 +5,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../CloseGuardian.Shared/GuardianOperations.cs" Link="Guardian/GuardianOperations.cs" />
     <Compile Include="../CloseGuardian.Shared/GuardianSessionBinding.cs" Link="Guardian/GuardianSessionBinding.cs" />
     <Compile Include="../CloseGuardian.Shared/GuardianContracts.cs" Link="Guardian/GuardianContracts.cs" />
     <Compile Include="../CloseGuardian.Shared/GuardianAdapterContracts.cs" Link="Guardian/GuardianAdapterContracts.cs" />

@@ -1,5 +1,23 @@
 # Recover the project on a new computer
 
+LATEST2026-12-03 — R1–R2 SOURCE/MOCK CHECKPOINT COMPLETE; FULL C UNACCEPTED:
+Recover from `codex/c12-b01-task9-coordinator` on the verified origin, not main.
+Read [repair execution record](../roadmap/2026-12-03-guardian-batch-c-repair.md)
+and the approved [R1–R6 checklist](../superpowers/plans/2026-12-03-guardian-batch-c-revision-checklist.md).
+R1 checkpoint a6e87670 supplies SyntheticOnly manifest/golden bytes and invocation
+binding. R2 adds registered operations/independent lifetime hooks and deferred
+resource/key disposal. Final Guardian234/234 and full managed643/643,0fail/skip,
+exit0. Earlier overlapping test submission hit a DLL lock (no assertion ran);
+both sessions ended normally before isolated RED/fix/final serial GREEN. Preserve
+that history; never reuse old PIDs or infer authority to kill/retry/change timeouts.
+Source/tests/JSON fixtures/reference encoder and execution summary are portable;
+ignored raw logs, caches, credentials and existing binaries are not recovery inputs.
+No App/helper restore/build/run, guardian launch, native composition, pin/security
+changes, main merge or PR. No second final source review. All exact binding and
+290/300/360s gates remain. R3–R6 still require approval; old runner/PowerShell are
+NOT integrated with these new contracts. Do not start a real observation from this
+checkpoint. Fresh dependencies and any native/live verification need separate gates.
+
 LATEST2026-12-03 — REVISION DESIGN APPROVED, EXECUTION CHECKLIST AWAITS CONFIRMATION:
 Read [R1–R6 checklist](../superpowers/plans/2026-12-03-guardian-batch-c-revision-checklist.md).
 User approved the contract design, not implementation or test execution. R1 binding,

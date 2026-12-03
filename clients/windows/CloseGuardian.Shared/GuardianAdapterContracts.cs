@@ -12,6 +12,19 @@ public sealed record PortSettlement(bool Submitted,bool OperationEnded,bool Wait
     public bool WithinObservationCap=>AllSettled && CompletedMs is >=0 and <360000;
 }
 public enum PeerRole { Coordinator, Guardian, Application }
+// C composition must require these explicit registered gateways; legacy A/B
+// interfaces cannot certify independent retirement. No default adapter exists.
+public interface IRegisteredLocalPipe
+{ ValueTask<AdapterResult<PipeLease>> AcceptRegisteredAsync(long deadlineMs,OperationContext owner); }
+public interface IRegisteredFrameTransport
+{
+    ValueTask<AdapterResult<byte[]>> ReadRegisteredAsync(PipeLease pipe,long deadlineMs,OperationContext owner);
+    ValueTask<AdapterResult<SendReceipt>> SendRegisteredAsync(PipeLease pipe,ReadOnlyMemory<byte> frame,long deadlineMs,OperationContext owner);
+}
+public interface IRegisteredPeerIdentity
+{ ValueTask<AdapterResult<VerifiedPeer>> VerifyRegisteredAsync(PipeLease pipe,ProcessLease process,ProcessIdentity expected,PeerRole role,long deadlineMs,OperationContext owner); }
+public interface IRegisteredReceiptSink
+{ ValueTask<AdapterResult<ReceiptStamp>> AppendRegisteredAsync(ReceiptRow row,long deadlineMs,OperationContext owner); }
 // A reference box distinguishes absent evidence from a valid scalar zero.
 public sealed record AdapterValue<T>(T Value) where T : struct
 {

@@ -15,13 +15,16 @@ public interface IReceiptWriter
 public interface IReceiptSink
 { ValueTask<AdapterResult<ReceiptStamp>> AppendAsync(ReceiptRow row,long deadlineMs,CancellationToken ct); }
 public sealed class GuardianReceipts(GuardianPolicy policy,ProcessIdentity subject,PeerRole producer,
-    string manifest,IReceiptWriter writer,IGuardianClock clock,IDeadlineWaiter waiter):IReceiptSink
+    string manifest,IReceiptWriter writer,IGuardianClock clock,IDeadlineWaiter waiter):IReceiptSink,IRegisteredReceiptSink
 {
     private int busy,failed;
     private ulong next=1;
     private long last=-1;
     private bool finalized;
-    public async ValueTask<AdapterResult<ReceiptStamp>> AppendAsync(ReceiptRow row,long deadlineMs,CancellationToken ct)
+    public ValueTask<AdapterResult<ReceiptStamp>> AppendAsync(ReceiptRow row,long deadlineMs,CancellationToken ct)=>AppendCore(row,deadlineMs,ct,null);
+    public ValueTask<AdapterResult<ReceiptStamp>> AppendRegisteredAsync(ReceiptRow row,long deadlineMs,OperationContext owner)
+    {owner.RequireResources(writer);return AppendCore(row,Math.Min(deadlineMs,owner.DeadlineMs),owner.CancellationToken,owner);}
+    private async ValueTask<AdapterResult<ReceiptStamp>> AppendCore(ReceiptRow row,long deadlineMs,CancellationToken ct,OperationContext? owner)
     {
         if(Volatile.Read(ref failed)!=0 || Interlocked.Exchange(ref busy,1)!=0)
         { Interlocked.Exchange(ref failed,1); return new(AdapterStatus.Rejected,null,"ReceiptBusyOrFailed"); }
@@ -33,7 +36,7 @@ public sealed class GuardianReceipts(GuardianPolicy policy,ProcessIdentity subje
             var result=await BoundedPort.Run(async token=>{
                 await writer.AppendAndFlushAsync(row,token).ConfigureAwait(false);
                 return new ReceiptStamp(BoundedPort.Now(clock,deadlineMs)??throw new TimeoutException());
-            },clock,waiter,deadlineMs,ct);
+            },clock,waiter,deadlineMs,ct,owner:owner);
             if(result.Status!=AdapterStatus.Success || Volatile.Read(ref failed)!=0)
             { Interlocked.Exchange(ref failed,1); return result with {Status=result.Status==AdapterStatus.Success?AdapterStatus.Rejected:result.Status,Value=null,ErrorCode="ReceiptNotCommitted"}; }
             last=row.ElapsedMs; next++; finalized=row.Evidence.Finalized;

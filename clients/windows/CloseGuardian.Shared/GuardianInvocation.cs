@@ -29,6 +29,13 @@ public sealed class InvocationScope:IDisposable
     private GuardianControlSession? control;private ProcessLease? guardian;private PipeLease? pipe;private VerifiedPeer? peer;
     private long frequency;private byte[]? appKey;private ReadyBinding? ready;private LaunchOrigin? origin;private LaunchResult? launch;private AssignedBinding? assigned;
     private readonly List<GuardianHandshake> handshakes=[];
+    private OperationRegistry? operations;private bool resourcesReleased;
+    internal bool ResourcesReleased{get{lock(gate)return resourcesReleased;}}
+    internal OperationRegistry CreateOperations(IGuardianClock clock)
+    {
+        lock(gate){if(failed||!entered||operations is not null)throw new InvalidOperationException("InvocationRegistryRejected");
+            operations=new(Identity,clock);operations.OwnLifetime(Identity,ReleaseSessions);return operations;}
+    }
     public Guid RunId {get;} public ReviewedManifest Manifest{get;}
     internal object Identity{get;}=new();
     private InvocationScope(ReviewedManifest manifest,Guid runId,ProcessIdentity coordinator){Manifest=manifest;RunId=runId;this.coordinator=coordinator;}
@@ -94,6 +101,12 @@ public sealed class InvocationScope:IDisposable
             h.AttachBinding(binding.Session);handshakes.Add(h);return new(AdapterStatus.Success,h,"");
         }catch{return Deny<GuardianHandshake>();}}
     }
-    public void Dispose(){lock(gate){failed=true;assigned?.Session.Revoke();control?.Dispose();foreach(var h in handshakes)h.Dispose();if(appKey is not null)CryptographicOperations.ZeroMemory(appKey);}}
+    private void ReleaseSessions(){lock(gate){failed=true;assigned?.Session.Revoke();if(resourcesReleased)return;control?.Dispose();foreach(var h in handshakes)h.Dispose();if(appKey is not null)CryptographicOperations.ZeroMemory(appKey);resourcesReleased=true;}}
+    public void Dispose()
+    {
+        OperationRegistry? owner;lock(gate){failed=true;assigned?.Session.Revoke();owner=operations;}
+        // Deny authority immediately; cleanup joins independently of a caller awaiting it.
+        if(owner is null)ReleaseSessions();else{owner.Revoke();_=owner.RetireAsync();}
+    }
     public override string ToString()=>"InvocationScope [private authority]";
 }
