@@ -1,5 +1,11 @@
 # Recover the project on a new computer
 
+LATEST 2026-12-13 — [R3 checklist](../superpowers/plans/2026-12-13-guardian-r3-runner-checklist.md)
+prepared on source 152615cc, documentation only. Resume from the latest
+codex/c12-b01-task9-coordinator HEAD. No new tests/builds/runs. Await explicit
+R3 source/mock approval. Preserve the exact checks and 290/300/360s limits.
+R4–R6, native composition and live observation remain gated.
+
 LATEST2026-12-03 — R1–R2 SOURCE/MOCK CHECKPOINT COMPLETE; FULL C UNACCEPTED:
 Recover from `codex/c12-b01-task9-coordinator` on the verified origin, not main.
 Read [repair execution record](../roadmap/2026-12-03-guardian-batch-c-repair.md)

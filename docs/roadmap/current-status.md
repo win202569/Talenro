@@ -1,4 +1,11 @@
-# Project status — updated 2026-12-03
+# Project status — updated 2026-12-13
+
+## Latest — R3 实施与模拟测试清单待确认
+
+见 [R3 清单](../superpowers/plans/2026-12-13-guardian-r3-runner-checklist.md)。基线 152615cc。
+分守护端绑定、控制 ACK 独立计时、发送证据、应用 ACK、限时清理五组。
+仅文档，未改源码、执行测试、构建或运行。643/643 为历史结果。
+需单独批准 R3 源码与模拟测试；R4–R6 及原生/实机仍未批准。
 
 ## Latest — 批次 C 修订 R1–R2 源码与模拟验证完成，整体仍未验收
 
